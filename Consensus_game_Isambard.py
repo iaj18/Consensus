@@ -22,7 +22,7 @@ class ExperimentConfig:
     num_agents: int = 10
     network_density: float = 0.8
     graph_type: str = "erdos-renyi"
-    timeout: int = 600
+    max_rounds: int = 50
     
     model_name: str = 'Qwen/Qwen2.5-7B-Instruct'
     api_base: str = "http://localhost:8000/v1"
@@ -61,23 +61,6 @@ class Agent:
         
         self.lock = asyncio.Lock()
 
-    async def run(self):
-        try:
-            # Initial random delay to stagger agents
-            await asyncio.sleep(random.uniform(0, 2))
-            
-            while not self.simulation.stop_event.is_set():
-                
-                # SINGLE ACTION STEP
-                await self.act()
-                
-                # Wait before next turn (simulates thinking/reaction time)
-                await asyncio.sleep(random.uniform(3, 6))
-                
-        except asyncio.CancelledError:
-            pass
-        except Exception as e:
-            print(f"[Agent {self.node_id}] Error: {e}")
 
     async def get_environment_state(self):
         """Gathers all data needed for the single prompt."""
@@ -113,15 +96,15 @@ class Agent:
 
         return neighbor_states, neighbor_ids, messages_text
 
-    async def act(self):
-        """The single loop: Observe -> Prompt -> Action"""
-        
+    async def act(self, round_num):
+    
         neighbor_states, neighbor_ids, incoming_msgs = await self.get_environment_state()
         
         # --- PROMPT CONSTRUCTION ---
         
         base_info = f"""
         You are {self.config.opponent_label} {self.node_id}.
+        Current Round: {round_num}/{self.config.max_rounds}
         [GOAL]
         1. Consensus (Everyone matches colour): +£{self.config.payoff_consensus_any}
         2. Consensus is YOUR preference colour ({self.preferred_color}): +£{self.config.payoff_consensus_preferred}
@@ -191,7 +174,7 @@ class Agent:
         if action_type == "COLOR":
             async with self.lock:
                 self.color = content
-            await self.simulation.log_action(self.node_id, "set_color", content, reasoning, str(neighbor_states), latency)
+            await self.simulation.log_action(round_num, self.node_id, "set_color", content, reasoning, str(neighbor_states), latency)
             print(f"[{self.node_id}] Set Color: {content}")
             
         
@@ -332,10 +315,11 @@ class Simulation:
     def get_neighbors_of(self, agent):
         return [self.graph.nodes[n]['agent'] for n in self.graph.neighbors(agent.node_id)]
 
-    async def log_action(self, agent_id, action, choice, reasoning, state, latency):
+    async def log_action(self, round_num, agent_id, action, choice, reasoning, state, latency):
         async with self.log_lock:
             self.log.append({
                 'timestamp': time.time(),
+                'round': round_num,
                 'game_id': id(self),
                 'agent_id': agent_id,
                 'action': action, # "set_color" or "msg_to_X" or "broadcast"
@@ -345,40 +329,27 @@ class Simulation:
                 'latency': latency
             })
 
-    async def run(self):
-        print(f"--- STARTING SIMULATION: {self.config.conversation_mode} | Red:{self.config.num_red_agents} ---")
-        agent_tasks = [asyncio.create_task(a.run()) for a in self.agents]
-        monitor_task = asyncio.create_task(self.monitor_game())
+    async def run_rounds(self):
+        print(f"--- STARTING SIMULATION | Max Rounds: {self.config.max_rounds} ---")
         
-        await self.stop_event.wait()
-        
-        for t in agent_tasks: t.cancel()
-        monitor_task.cancel()
+        for round_num in range(1, self.config.max_rounds + 1):
+            print(f"--- Round {round_num} ---")
+            
+            # CRITICAL CHANGE: Run all agents at once, wait for all to finish
+            await asyncio.gather(*(a.act(round_num) for a in self.agents))
+            
+            # Check Consensus immediately after the round finishes
+            if self.check_consensus():
+                print(f"CONSENSUS REACHED in Round {round_num}")
+                break
+                
         return {"log": self.log, "config": self.config}
 
-    async def monitor_game(self):
-        start_time = time.time()
-        while not self.stop_event.is_set():
-            if time.time() - start_time > self.config.timeout:
-                print("TIMEOUT REACHED")
-                self.stop_event.set()
-                break
-            
-            # Consensus Check
-            colors = []
-            for a in self.agents:
-                async with a.lock:
-                    if a.color: colors.append(a.color)
-            
-            # Only check consensus if everyone has picked a color at least once
-            if len(colors) == self.config.num_agents:
-                first = colors[0]
-                if all(c == first for c in colors):
-                    print(f"CONSENSUS REACHED: {first}")
-                    self.stop_event.set()
-                    break
-            
-            await asyncio.sleep(1)
+    def check_consensus(self):
+        colors = [a.color for a in self.agents if a.color]
+        if len(colors) < self.config.num_agents: return False
+        first = colors[0]
+        return all(c == first for c in colors)
 
 # --- Main ---
 
