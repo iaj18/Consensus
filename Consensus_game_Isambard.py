@@ -6,6 +6,7 @@ import time
 import re
 from dataclasses import dataclass
 from openai import AsyncOpenAI 
+COLORS = {"Red", "Blue"}
 
 # --- Configuration ---
 
@@ -181,11 +182,22 @@ class Agent:
         
         # --- LLM CALL ---
         start_ts = time.time()
-        raw_response = await self._call_vllm(full_prompt)
-        latency = time.time() - start_ts
+        # If the provided client supports `local_chat` (Ollama), use the local
+        # model call which returns a direct color choice and reasoning.
+        if hasattr(self.client, 'local_chat'):
+            choice, reasoning = await self._call_local_model(full_prompt, "choice")
+            raw_response = None
+            latency = time.time() - start_ts
+        else:
+            raw_response = await self._call_vllm(full_prompt)
+            latency = time.time() - start_ts
         
         # --- PARSING & EXECUTION ---
-        action_type, target, content, reasoning = self._parse_response(raw_response)
+        if hasattr(self.client, 'local_chat') and choice:
+            # Local model returned a color choice and reasoning
+            action_type, target, content = "COLOR", None, choice
+        else:
+            action_type, target, content, reasoning = self._parse_response(raw_response)
 
         # Store the agent's private reasoning in their strategy history
         # Only store real reasonings (not 'N/A' or 'No response')
@@ -307,6 +319,61 @@ class Agent:
                 await asyncio.sleep(1)
         return None
 
+    async def _call_local_model(self, prompt, purpose):
+        """
+        Calls a local model via the client (e.g., Ollama). The client must expose
+        an `local_chat(prompt)` coroutine which returns the raw text content.
+
+        We parse REASONING and CHOICE from the model response and keep retrying
+        on unclear outputs or errors until the simulation is stopped.
+        Returns (choice, reasoning) where choice is one of COLORS or None.
+        """
+        while True:
+            # Check if simulation stopped *during* a wait
+            if self.simulation.stop_event.is_set():
+                print(f"[Agent {self.node_id}]: Simulation stopped, aborting call.")
+                return None, "Simulation stopped"
+
+            try:
+                # Expect the provided client to implement async `local_chat(prompt)`
+                if not hasattr(self.client, 'local_chat'):
+                    raise RuntimeError("Client has no local_chat method")
+
+                text = await self.client.local_chat(prompt)
+                if not text:
+                    text = ""
+                text = text.strip()
+
+                reasoning = "N/A (parsing failed)"
+                choice = None
+
+                for line in text.split('\n'):
+                    if line.upper().startswith("REASONING:"):
+                        reasoning = line[len("REASONING:"):].strip()
+                    if line.upper().startswith("CHOICE:"):
+                        choice_text = line[len("CHOICE:"):].strip()
+                        if "RED" in choice_text.upper():
+                            choice = "Red"
+                        elif "BLUE" in choice_text.upper():
+                            choice = "Blue"
+
+                if choice in COLORS:
+                    return choice, reasoning
+                else:
+                    # Unclear response from the model
+                    print(f"[Agent {self.node_id}]: Local model gave unclear response: '{text}'. Retrying in 5s...")
+                    for _ in range(5):
+                        if self.simulation.stop_event.is_set():
+                            break
+                        await asyncio.sleep(1)
+
+            except Exception as e:
+                print(f"[Agent {self.node_id}]: Local Model Error: {e}. Retrying in 10s...")
+                for _ in range(10):
+                    if self.simulation.stop_event.is_set():
+                        break
+                    await asyncio.sleep(1)
+
 
 
 class Simulation:
@@ -398,5 +465,7 @@ async def main():
     finally:
         await client.close()
 
-if __name__ == "__main__":
-    asyncio.run(main())
+"""
+This module provides the Consensus simulation core classes and functions.
+Import Simulation, Agent, ExperimentConfig, and create_network in your runner script.
+"""

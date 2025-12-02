@@ -1,0 +1,58 @@
+import argparse
+import asyncio
+import pandas as pd
+from Consensus_game_Isambard import ExperimentConfig, Simulation
+from ollama import chat as ollama_chat
+
+# Placeholder for Ollama client
+class OllamaAsyncClient:
+    def __init__(self, base_url, api_key, model='gemma3:latest'):
+        self.base_url = base_url
+        self.api_key = api_key
+        self.model = model
+
+    async def local_chat(self, prompt):
+        # Ollama client exposes a synchronous `chat()`; wrap it in a thread
+        def call():
+            response = ollama_chat(
+                model=self.model,
+                messages=[
+                    {'role': 'system', 'content': 'You are an agent in a game. Follow formatting precisely.'},
+                    {'role': 'user', 'content': prompt}
+                ]
+            )
+            # `ollama.chat` returns a dict like {'message': {'content': ...}}
+            if isinstance(response, dict) and 'message' in response and 'content' in response['message']:
+                return response['message']['content']
+            # Fallback: try string conversion
+            return str(response)
+
+        return await asyncio.to_thread(call)
+
+    async def close(self):
+        # No-op for local client, implemented for API parity
+        return
+
+async def main():
+    parser = argparse.ArgumentParser(description="Run Consensus simulation with Ollama backend.")
+    parser.add_argument('--model', type=str, default='gemma3:latest', help='Model name for Ollama')
+    parser.add_argument('--api_base', type=str, default='http://localhost:11434', help='Ollama API base URL')
+    parser.add_argument('--api_key', type=str, default='', help='API key for Ollama (if needed)')
+    parser.add_argument('--rounds', type=int, default=50, help='Number of rounds')
+    args = parser.parse_args()
+
+    cfg = ExperimentConfig(
+        conversation_mode=args.conversation_mode,
+        max_rounds=args.rounds,
+        model_name=args.model,
+        api_base=args.api_base,
+        api_key=args.api_key
+    )
+    client = OllamaAsyncClient(base_url=args.api_base, api_key=args.api_key, model=args.model)
+    sim = Simulation(cfg, client)
+    res = await sim.run_rounds()
+    pd.DataFrame(res['log']).to_csv('log_ollama.csv')
+    await client.close()
+
+if __name__ == "__main__":
+    asyncio.run(main())
