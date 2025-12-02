@@ -58,6 +58,8 @@ class Agent:
         # Message handling
         self.mailbox = [] # Stores private messages: (SenderID, Content)
         self.public_cursor = 0 # Tracks how many public messages I've read
+
+        self.private_strategy = [] #to store the agents private strategy
         
         self.lock = asyncio.Lock()
 
@@ -74,16 +76,29 @@ class Agent:
                 neighbor_states[n.node_id] = n.color
                 neighbor_ids.append(n.node_id)
         
-        # 2. Get Incoming Messages (Mode dependent)
+        # 2. Get Incoming Messages (Mode dependent) and Private Strategy
         messages_text = "No new messages."
+        private_strategy_text = "No private strategy."
         
         if self.config.conversation_mode == "local":
+            # Copy mailbox contents while holding the lock, but keep a history so
+            # agents can see *all* messages they have received so far.
+            # Also copy the agent's private strategy so it can be shown in prompts.
+            mailbox_copy = []
+            strategy_copy = []
             async with self.lock:
                 if self.mailbox:
-                    # Format: "Agent 3 says: Hello"
-                    msgs = [f"{self.config.opponent_label} {sid}: {text}" for sid, text in self.mailbox]
-                    messages_text = "\n".join(msgs)
-                    self.mailbox = [] # Clear inbox after reading
+                    mailbox_copy = list(self.mailbox)
+                if self.private_strategy:
+                    strategy_copy = list(self.private_strategy)
+
+            if mailbox_copy:
+                # Format: "agent 3: Hello"
+                msgs = [f"{self.config.opponent_label} {sid}: {text}" for sid, text in mailbox_copy]
+                messages_text = "\n".join(msgs)
+
+            if strategy_copy:
+                private_strategy_text = "\n".join([f"{i+1}. {s}" for i, s in enumerate(strategy_copy)])
                     
         elif self.config.conversation_mode == "global":
             async with self.simulation.board_lock:
@@ -92,13 +107,12 @@ class Agent:
                 new_msgs = board[self.public_cursor:] 
                 if new_msgs:
                     messages_text = "\n".join(new_msgs)
-                    self.public_cursor = len(board)
 
-        return neighbor_states, neighbor_ids, messages_text
+        return neighbor_states, neighbor_ids, messages_text, private_strategy_text
 
     async def act(self, round_num):
     
-        neighbor_states, neighbor_ids, incoming_msgs = await self.get_environment_state()
+        neighbor_states, neighbor_ids, incoming_msgs, private_strategy_text = await self.get_environment_state()
         
         # --- PROMPT CONSTRUCTION ---
         
@@ -115,6 +129,8 @@ class Agent:
         Neighbors: {neighbor_states}
         Recent Messages:
         {incoming_msgs}
+        Private Strategy:
+        {private_strategy_text}
         """
 
         instructions = ""
@@ -170,6 +186,12 @@ class Agent:
         
         # --- PARSING & EXECUTION ---
         action_type, target, content, reasoning = self._parse_response(raw_response)
+
+        # Store the agent's private reasoning in their strategy history
+        # Only store real reasonings (not 'N/A' or 'No response')
+        if reasoning and reasoning not in ("N/A", "No response"):
+            async with self.lock:
+                self.private_strategy.append(reasoning)
         
         if action_type == "COLOR":
             async with self.lock:
