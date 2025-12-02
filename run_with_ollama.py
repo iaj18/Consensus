@@ -21,6 +21,11 @@ class OllamaAsyncClient:
                     {'role': 'user', 'content': prompt}
                 ]
             )
+            try:
+                return response.message.content
+            except AttributeError:
+                pass
+
             # `ollama.chat` returns a dict like {'message': {'content': ...}}
             if isinstance(response, dict) and 'message' in response and 'content' in response['message']:
                 return response['message']['content']
@@ -39,6 +44,7 @@ async def main():
     parser.add_argument('--api_base', type=str, default='http://localhost:11434', help='Ollama API base URL')
     parser.add_argument('--api_key', type=str, default='', help='API key for Ollama (if needed)')
     parser.add_argument('--rounds', type=int, default=50, help='Number of rounds')
+    parser.add_argument('--conversation_mode', type=str, choices=['none','local','global'], default='local', help='Conversation mode')
     args = parser.parse_args()
 
     cfg = ExperimentConfig(

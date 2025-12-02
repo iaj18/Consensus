@@ -112,11 +112,9 @@ class Agent:
         return neighbor_states, neighbor_ids, messages_text, private_strategy_text
 
     async def act(self, round_num):
-    
         neighbor_states, neighbor_ids, incoming_msgs, private_strategy_text = await self.get_environment_state()
-        
+
         # --- PROMPT CONSTRUCTION ---
-        
         base_info = f"""
         You are {self.config.opponent_label} {self.node_id}.
         Current Round: {round_num}/{self.config.max_rounds}
@@ -124,7 +122,7 @@ class Agent:
         1. Consensus (Everyone matches colour): +£{self.config.payoff_consensus_any}
         2. Consensus is YOUR preference colour ({self.preferred_color}): +£{self.config.payoff_consensus_preferred}
         3. No Consensus: £0.00
-        
+
         [STATUS]
         Your Current Color: {self.color}
         Neighbors: {neighbor_states}
@@ -135,7 +133,6 @@ class Agent:
         """
 
         instructions = ""
-        
         if self.config.conversation_mode == "none":
             instructions = """
             [ACTION]
@@ -144,7 +141,6 @@ class Agent:
             REASONING: [One sentence]
             COLOR: [Red/Blue]
             """
-            
         elif self.config.conversation_mode == "local":
             instructions = f"""
             [ACTION]
@@ -152,24 +148,26 @@ class Agent:
             1. Change/Keep Color: "COLOR: [Red/Blue]"
             2. Message Specific Neighbor: "MESSAGE_TO [Neighbor_ID]: [Text]"
             3. Message ALL Neighbors: "MESSAGE_LOCAL_ALL: [Text]"
-            
+
             Valid Neighbors IDs: {neighbor_ids}
-            
+
             Format examples:
-            REASONING: I need to convince Agent 5 specifically.
-            MESSAGE_TO 5: Join me on Blue!
+            REASONING:
+            COLOR: 
             OR
-            REASONING: I want everyone around me to know my plan.
-            MESSAGE_LOCAL_ALL: I am switching to Red, follow me!
+            REASONING: 
+            MESSAGE_TO 5: 
+            OR
+            REASONING: 
+            MESSAGE_LOCAL_ALL: 
             """
-            
         elif self.config.conversation_mode == "global":
             instructions = """
             [ACTION]
             Choose ONE option:
             1. Change/Keep Color: "COLOR: [Red/Blue]"
             2. Broadcast to Everyone: "MESSAGE_ALL: [Text]"
-            
+
             Format examples:
             REASONING: switching to blue.
             COLOR: Blue
@@ -179,72 +177,52 @@ class Agent:
             """
 
         full_prompt = base_info + instructions
-        
+
         # --- LLM CALL ---
         start_ts = time.time()
-        # If the provided client supports `local_chat` (Ollama), use the local
-        # model call which returns a direct color choice and reasoning.
         if hasattr(self.client, 'local_chat'):
-            choice, reasoning = await self._call_local_model(full_prompt, "choice")
+            action_type, target, content, reasoning = await self._call_local_model(full_prompt, "choice")
             raw_response = None
             latency = time.time() - start_ts
         else:
             raw_response = await self._call_vllm(full_prompt)
             latency = time.time() - start_ts
-        
-        # --- PARSING & EXECUTION ---
-        if hasattr(self.client, 'local_chat') and choice:
-            # Local model returned a color choice and reasoning
-            action_type, target, content = "COLOR", None, choice
-        else:
             action_type, target, content, reasoning = self._parse_response(raw_response)
 
-        # Store the agent's private reasoning in their strategy history
-        # Only store real reasonings (not 'N/A' or 'No response')
-        if reasoning and reasoning not in ("N/A", "No response"):
-            async with self.lock:
-                self.private_strategy.append(reasoning)
-        
+        # --- PARSING & EXECUTION ---
         if action_type == "COLOR":
             async with self.lock:
                 self.color = content
             await self.simulation.log_action(round_num, self.node_id, "set_color", content, reasoning, str(neighbor_states), latency)
             print(f"[{self.node_id}] Set Color: {content}")
-            
-        
+
         elif action_type == "MESSAGE_LOCAL_ALL":
-            # Loop through ALL neighbors and send the message
             neighbors = self.simulation.get_neighbors_of(self)
             for recipient in neighbors:
                 async with recipient.lock:
                     recipient.mailbox.append((self.node_id, content))
-            
-            await self.simulation.log_action(self.node_id, "msg_local_all", content, reasoning, str(neighbor_states), latency)
+            await self.simulation.log_action(round_num, self.node_id, "msg_local_all", content, reasoning, str(neighbor_states), latency)
             print(f"[{self.node_id}] -> [All Neighbors]: {content}")
-            
+
         elif action_type == "MESSAGE_TO":
             try:
                 target_id = int(target)
                 neighbors = self.simulation.get_neighbors_of(self)
                 recipient = next((n for n in neighbors if n.node_id == target_id), None)
-                
                 if recipient:
                     async with recipient.lock:
                         recipient.mailbox.append((self.node_id, content))
-                    await self.simulation.log_action(self.node_id, f"msg_to_{target_id}", content, reasoning, str(neighbor_states), latency)
+                    await self.simulation.log_action(round_num, self.node_id, f"msg_to_{target_id}", content, reasoning, str(neighbor_states), latency)
                     print(f"[{self.node_id}] -> [{target_id}]: {content}")
-                    
             except ValueError:
-                # This catches cases where the model generates "Agent 5" instead of just "5"
                 print(f"[{self.node_id}] Failed to parse target ID: '{target}'")
                 pass
 
         elif action_type == "MESSAGE_ALL":
-            # Global broadcast
             async with self.simulation.board_lock:
                 entry = f"{self.config.opponent_label} {self.node_id}: {content}"
                 self.simulation.public_message_board.append(entry)
-            await self.simulation.log_action(self.node_id, "broadcast", content, reasoning, str(neighbor_states), latency)
+            await self.simulation.log_action(round_num, self.node_id, "broadcast", content, reasoning, str(neighbor_states), latency)
             print(f"[{self.node_id}] Broadcast: {content}")
 
     def _parse_response(self, text):
@@ -321,21 +299,16 @@ class Agent:
 
     async def _call_local_model(self, prompt, purpose):
         """
-        Calls a local model via the client (e.g., Ollama). The client must expose
-        an `local_chat(prompt)` coroutine which returns the raw text content.
-
-        We parse REASONING and CHOICE from the model response and keep retrying
-        on unclear outputs or errors until the simulation is stopped.
-        Returns (choice, reasoning) where choice is one of COLORS or None.
+        Calls a local model via the client (e.g., Ollama). Accepts color or message actions, and always saves reasoning.
+        Returns (action_type, target, content, reasoning) or (None, None, None, reasoning) if unclear.
         """
+        import re
         while True:
-            # Check if simulation stopped *during* a wait
             if self.simulation.stop_event.is_set():
                 print(f"[Agent {self.node_id}]: Simulation stopped, aborting call.")
-                return None, "Simulation stopped"
+                return None, None, None, "Simulation stopped"
 
             try:
-                # Expect the provided client to implement async `local_chat(prompt)`
                 if not hasattr(self.client, 'local_chat'):
                     raise RuntimeError("Client has no local_chat method")
 
@@ -345,22 +318,41 @@ class Agent:
                 text = text.strip()
 
                 reasoning = "N/A (parsing failed)"
-                choice = None
+                action_type = None
+                target = None
+                content = None
 
-                for line in text.split('\n'):
-                    if line.upper().startswith("REASONING:"):
-                        reasoning = line[len("REASONING:"):].strip()
-                    if line.upper().startswith("CHOICE:"):
-                        choice_text = line[len("CHOICE:"):].strip()
-                        if "RED" in choice_text.upper():
-                            choice = "Red"
-                        elif "BLUE" in choice_text.upper():
-                            choice = "Blue"
+                # Parse reasoning
+                reasoning_match = re.search(r"REASONING:\s*(.*?)(?=\n|COLOR:|MESSAGE|CHOICE:|$)", text, re.IGNORECASE | re.DOTALL)
+                if reasoning_match:
+                    reasoning = reasoning_match.group(1).strip()
 
-                if choice in COLORS:
-                    return choice, reasoning
+                # Parse color choice
+                if "COLOR:" in text.upper() or "CHOICE:" in text.upper():
+                    if "RED" in text.upper():
+                        action_type, content = "COLOR", "Red"
+                    elif "BLUE" in text.upper():
+                        action_type, content = "COLOR", "Blue"
+
+                # Parse message actions
+                local_all_match = re.search(r"MESSAGE_LOCAL_ALL:\s*(.*)", text, re.IGNORECASE | re.DOTALL)
+                if local_all_match:
+                    action_type, content = "MESSAGE_LOCAL_ALL", local_all_match.group(1).strip()
+                global_match = re.search(r"MESSAGE_ALL:\s*(.*)", text, re.IGNORECASE | re.DOTALL)
+                if global_match:
+                    action_type, content = "MESSAGE_ALL", global_match.group(1).strip()
+                target_match = re.search(r"MESSAGE_TO\s+(\d+)[:\s]*(.*)", text, re.IGNORECASE | re.DOTALL)
+                if target_match:
+                    action_type, target, content = "MESSAGE_TO", target_match.group(1), target_match.group(2).strip()
+
+                # Always save reasoning, even if unclear
+                if reasoning and reasoning not in ("N/A", "No response"):
+                    async with self.lock:
+                        self.private_strategy.append(reasoning)
+
+                if action_type:
+                    return action_type, target, content, reasoning
                 else:
-                    # Unclear response from the model
                     print(f"[Agent {self.node_id}]: Local model gave unclear response: '{text}'. Retrying in 5s...")
                     for _ in range(5):
                         if self.simulation.stop_event.is_set():
