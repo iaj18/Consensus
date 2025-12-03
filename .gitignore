@@ -1,0 +1,21 @@
+# Ignore CSV log files and other generated outputs
+*.csv
+
+# Python caches / bytecode
+__pycache__/
+*.py[cod]
+
+# Virtual environments
+venv/
+.env
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# VS Code settings
+.vscode/
+
+# Optional model caches or temp files
+*.cache
+*.log
