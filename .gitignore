@@ -1,6 +1,16 @@
 # Ignore CSV log files and other generated outputs
 *.csv
 
+# Ignore generated JSONL log files (log_rounds*.jsonl) from current machine
+# but allow pulling logs generated on other machines
+log_rounds*.jsonl
+
+# Ignore generated chart and graph images
+*.png
+*.jpg
+*.jpeg
+*.pdf
+
 # Python caches / bytecode
 __pycache__/
 *.py[cod]
@@ -19,3 +29,4 @@ Thumbs.db
 # Optional model caches or temp files
 *.cache
 *.log
+

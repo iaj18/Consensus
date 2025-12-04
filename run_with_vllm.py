@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import pandas as pd
+import json
 from openai import AsyncOpenAI
 from Consensus_game_Isambard import ExperimentConfig, Simulation
 
@@ -23,7 +24,16 @@ async def main():
     client = AsyncOpenAI(base_url=args.api_base, api_key=args.api_key)
     sim = Simulation(cfg, client)
     res = await sim.run_rounds()
-    pd.DataFrame(res['log']).to_csv('log_vllm.csv')
+    # Build descriptive filename using key args and timestamp
+    from datetime import datetime
+    model_safe = args.model.replace('/', '_').replace(':', '_').replace(' ', '_')
+    ts = datetime.now().strftime('%Y%m%dT%H%M%S')
+    out_name = f"log_rounds{args.rounds}_mode{args.conversation_mode}_model{model_safe}_{ts}.jsonl"
+    # Write JSON-lines to preserve multiline prompts and model outputs
+    with open(out_name, 'w', encoding='utf-8') as fh:
+        for entry in res['log']:
+            fh.write(json.dumps(entry, ensure_ascii=False) + '\n')
+    print(f"Wrote log to {out_name}")
     await client.close()
 
 if __name__ == "__main__":

@@ -60,6 +60,7 @@ class Agent:
         self.mailbox = [] # Stores private messages: (SenderID, Content)
         self.public_cursor = 0 # Tracks how many public messages I've read
 
+        # Stores private strategy entries as dicts: {'round': int, 'text': str}
         self.private_strategy = [] #to store the agents private strategy
         
         self.lock = asyncio.Lock()
@@ -89,30 +90,89 @@ class Agent:
             strategy_copy = []
             async with self.lock:
                 if self.mailbox:
+                    # mailbox entries now are (sender_id, text, round)
                     mailbox_copy = list(self.mailbox)
                 if self.private_strategy:
+                    # private_strategy entries are dicts with round/text
                     strategy_copy = list(self.private_strategy)
 
             if mailbox_copy:
-                # Format: "agent 3: Hello"
-                msgs = [f"{self.config.opponent_label} {sid}: {text}" for sid, text in mailbox_copy]
+                # Format: "Round 2 - agent 3: Hello"
+                # Show ALL messages received so far, preserving them for all future prompts
+                msgs = [f"Round {rnd} - {self.config.opponent_label} {sid}: {text}" for sid, text, rnd in mailbox_copy]
                 messages_text = "\n".join(msgs)
 
             if strategy_copy:
-                private_strategy_text = "\n".join([f"{i+1}. {s}" for i, s in enumerate(strategy_copy)])
+                private_strategy_text = "\n".join([f"Round {s['round']}: {s['text']}" for s in strategy_copy])
                     
         elif self.config.conversation_mode == "global":
             async with self.simulation.board_lock:
                 # Read only messages posted since last check
                 board = self.simulation.public_message_board
-                new_msgs = board[self.public_cursor:] 
+                new_msgs = board[self.public_cursor:]
                 if new_msgs:
-                    messages_text = "\n".join(new_msgs)
+                    # Board entries are stored as (round, text)
+                    msgs = [f"Round {rnd} - {txt}" for rnd, txt in new_msgs]
+                    messages_text = "\n".join(msgs)
+                # Advance read cursor to end of board
+                self.public_cursor = len(board)
 
-        return neighbor_states, neighbor_ids, messages_text, private_strategy_text
+        # Also return the private strategy list so it can be logged separately
+        private_strategy_list = []
+        async with self.lock:
+            if self.private_strategy:
+                private_strategy_list = list(self.private_strategy)
+
+        # --- Build chronological history (color changes, public broadcasts, private msgs, strategy entries)
+        # Limit to last 25 rounds to keep prompts manageable
+        chronology_lines = []
+        async with self.simulation.log_lock:
+            # Only include events from the agent itself and its neighbours
+            relevant_agent_ids = {self.node_id} | set(n.node_id for n in neighbors)
+            # Filter to last 25 rounds
+            max_round_shown = max((e.get('round', 0) for e in self.simulation.log), default=0) - 25
+            for entry in sorted(self.simulation.log, key=lambda e: e.get('round', 0)):
+                aid = entry.get('agent_id')
+                act = entry.get('action')
+                rnd = entry.get('round', 0)
+                # Only include if from last 25 rounds
+                if rnd < max_round_shown:
+                    continue
+                # Only include events authored by self or a neighbour
+                if aid not in relevant_agent_ids:
+                    continue
+
+                # Now decide whether the event should be visible to this agent
+                # - Color changes by neighbours/self are visible
+                # - Broadcasts by neighbours/self are visible (they involve everyone)
+                # - Local-all messages from a neighbour are visible (they target the neighbour set)
+                # - Direct messages (action like "msg_to_<id>") are visible only if the target is this agent or the sender is this agent
+                if act == 'set_color':
+                    chronology_lines.append(f"Round {rnd} - Agent {aid} set color: {entry.get('agent_color')}")
+                elif act == 'broadcast':
+                    chronology_lines.append(f"Round {rnd} - Broadcast by Agent {aid}: {entry.get('choice')}")
+                elif act == 'msg_local_all':
+                    # msg_local_all from a neighbour targets that neighbour's neighbours — include it
+                    chronology_lines.append(f"Round {rnd} - Agent {aid} MESSAGE_LOCAL_ALL: {entry.get('choice')}")
+                elif act and act.startswith('msg_to_'):
+                    # parse target id from action name 'msg_to_<id>'
+                    try:
+                        target_id = int(act.split('_')[-1])
+                    except Exception:
+                        target_id = None
+                    # include only if this agent is the target or the sender
+                    if target_id == self.node_id or aid == self.node_id:
+                        chronology_lines.append(f"Round {rnd} - Agent {aid} {act}: {entry.get('choice')}")
+                else:
+                    # For any other msg-like actions authored by neighbours/self, be conservative and skip
+                    continue
+
+        chronology_text = "\n".join(chronology_lines) if chronology_lines else "No chronological history yet."
+
+        return neighbor_states, neighbor_ids, messages_text, private_strategy_text, private_strategy_list, chronology_text
 
     async def act(self, round_num):
-        neighbor_states, neighbor_ids, incoming_msgs, private_strategy_text = await self.get_environment_state()
+        neighbor_states, neighbor_ids, incoming_msgs, private_strategy_text, private_strategy_list, chronology_text = await self.get_environment_state()
 
         # --- PROMPT CONSTRUCTION ---
         base_info = f"""
@@ -176,32 +236,44 @@ class Agent:
             MESSAGE_ALL: Everyone go Red now!
             """
 
-        full_prompt = base_info + instructions
+        # Include chronological history (color changes, messages, private strategies)
+        full_prompt = base_info + "\n[CHRONOLOGICAL HISTORY]\n" + chronology_text + "\n" + instructions
 
         # --- LLM CALL ---
         start_ts = time.time()
         if hasattr(self.client, 'local_chat'):
-            action_type, target, content, reasoning = await self._call_local_model(full_prompt, "choice")
-            raw_response = None
+            action_type, target, content, reasoning, raw_model_text = await self._call_local_model(full_prompt, "choice", round_num)
+            # keep a cleaned/trimmed version as the filtered model_text
+            model_text = raw_model_text.strip() if raw_model_text else ""
             latency = time.time() - start_ts
         else:
-            raw_response = await self._call_vllm(full_prompt)
+            raw_model_text = await self._call_vllm(full_prompt)
             latency = time.time() - start_ts
-            action_type, target, content, reasoning = self._parse_response(raw_response)
+            action_type, target, content, reasoning = self._parse_response(raw_model_text)
+            model_text = raw_model_text.strip() if raw_model_text else ""
 
         # --- PARSING & EXECUTION ---
+        # For vLLM (remote) clients, append reasoning to private strategy here with round
+        if not hasattr(self.client, 'local_chat') and reasoning and reasoning not in ("N/A", "No response"):
+            async with self.lock:
+                self.private_strategy.append({'round': round_num, 'text': reasoning})
         if action_type == "COLOR":
             async with self.lock:
                 self.color = content
-            await self.simulation.log_action(round_num, self.node_id, "set_color", content, reasoning, str(neighbor_states), latency)
+            await self.simulation.log_action(round_num, self.node_id, "set_color", content, reasoning, str(neighbor_states), latency,
+                                             prompt=full_prompt, raw_model_text=raw_model_text, model_text=model_text,
+                                             neighbor_states=neighbor_states, neighbor_ids=neighbor_ids, incoming_msgs=incoming_msgs, private_strategy=private_strategy_list, agent_color=self.color, agent_preference=self.preferred_color)
             print(f"[{self.node_id}] Set Color: {content}")
 
         elif action_type == "MESSAGE_LOCAL_ALL":
             neighbors = self.simulation.get_neighbors_of(self)
             for recipient in neighbors:
                 async with recipient.lock:
-                    recipient.mailbox.append((self.node_id, content))
-            await self.simulation.log_action(round_num, self.node_id, "msg_local_all", content, reasoning, str(neighbor_states), latency)
+                    # Append with round number
+                    recipient.mailbox.append((self.node_id, content, round_num))
+            await self.simulation.log_action(round_num, self.node_id, "msg_local_all", content, reasoning, str(neighbor_states), latency,
+                                             prompt=full_prompt, raw_model_text=raw_model_text, model_text=model_text,
+                                             neighbor_states=neighbor_states, neighbor_ids=neighbor_ids, incoming_msgs=incoming_msgs, private_strategy=private_strategy_list, agent_color=self.color, agent_preference=self.preferred_color)
             print(f"[{self.node_id}] -> [All Neighbors]: {content}")
 
         elif action_type == "MESSAGE_TO":
@@ -211,8 +283,10 @@ class Agent:
                 recipient = next((n for n in neighbors if n.node_id == target_id), None)
                 if recipient:
                     async with recipient.lock:
-                        recipient.mailbox.append((self.node_id, content))
-                    await self.simulation.log_action(round_num, self.node_id, f"msg_to_{target_id}", content, reasoning, str(neighbor_states), latency)
+                        recipient.mailbox.append((self.node_id, content, round_num))
+                    await self.simulation.log_action(round_num, self.node_id, f"msg_to_{target_id}", content, reasoning, str(neighbor_states), latency,
+                                                     prompt=full_prompt, raw_model_text=raw_model_text, model_text=model_text,
+                                                     neighbor_states=neighbor_states, neighbor_ids=neighbor_ids, incoming_msgs=incoming_msgs, private_strategy=private_strategy_list, agent_color=self.color, agent_preference=self.preferred_color)
                     print(f"[{self.node_id}] -> [{target_id}]: {content}")
             except ValueError:
                 print(f"[{self.node_id}] Failed to parse target ID: '{target}'")
@@ -221,9 +295,18 @@ class Agent:
         elif action_type == "MESSAGE_ALL":
             async with self.simulation.board_lock:
                 entry = f"{self.config.opponent_label} {self.node_id}: {content}"
-                self.simulation.public_message_board.append(entry)
-            await self.simulation.log_action(round_num, self.node_id, "broadcast", content, reasoning, str(neighbor_states), latency)
+                # Store public posts with the round number
+                self.simulation.public_message_board.append((round_num, entry))
+            await self.simulation.log_action(round_num, self.node_id, "broadcast", content, reasoning, str(neighbor_states), latency,
+                                             prompt=full_prompt, raw_model_text=raw_model_text, model_text=model_text,
+                                             neighbor_states=neighbor_states, neighbor_ids=neighbor_ids, incoming_msgs=incoming_msgs, private_strategy=private_strategy_list, agent_color=self.color, agent_preference=self.preferred_color)
             print(f"[{self.node_id}] Broadcast: {content}")
+
+        else:
+            # Log 'no action' cases (e.g., unclear response) for debugging
+            await self.simulation.log_action(round_num, self.node_id, "no_action", None, reasoning, str(neighbor_states), latency,
+                                             prompt=full_prompt, raw_model_text=raw_model_text, model_text=model_text,
+                                             neighbor_states=neighbor_states, neighbor_ids=neighbor_ids, incoming_msgs=incoming_msgs, private_strategy=private_strategy_list, agent_color=self.color, agent_preference=self.preferred_color)
 
     def _parse_response(self, text):
         if not text: return ("NONE", None, None, "No response")
@@ -243,6 +326,11 @@ class Agent:
             # Check for Red/Blue specifically to avoid false positives
             if "RED" in text_upper: return ("COLOR", None, "Red", reasoning)
             if "BLUE" in text_upper: return ("COLOR", None, "Blue", reasoning)
+            # Accept 'keep' style responses
+            if any(k in text_upper for k in ("KEEP", "NO CHANGE", "UNCHANGED", "SAME")):
+                # Map KEEP to the agent's current color if available
+                curr = self.color if self.color else self.preferred_color
+                return ("COLOR", None, curr, reasoning)
             
         # --- 3. Check Action: LOCAL BROADCAST ---
         # We use regex to capture content after the tag, supporting flexible whitespace
@@ -297,7 +385,7 @@ class Agent:
                 await asyncio.sleep(1)
         return None
 
-    async def _call_local_model(self, prompt, purpose):
+    async def _call_local_model(self, prompt, purpose, round_num):
         """
         Calls a local model via the client (e.g., Ollama). Accepts color or message actions, and always saves reasoning.
         Returns (action_type, target, content, reasoning) or (None, None, None, reasoning) if unclear.
@@ -309,6 +397,8 @@ class Agent:
                 return None, None, None, "Simulation stopped"
 
             try:
+                # Ensure `text` is defined even if the local_chat call fails
+                text = ""
                 if not hasattr(self.client, 'local_chat'):
                     raise RuntimeError("Client has no local_chat method")
 
@@ -327,12 +417,17 @@ class Agent:
                 if reasoning_match:
                     reasoning = reasoning_match.group(1).strip()
 
-                # Parse color choice
-                if "COLOR:" in text.upper() or "CHOICE:" in text.upper():
-                    if "RED" in text.upper():
+                # Parse color choice, including synonyms for 'keep'
+                text_upper = text.upper()
+                if "COLOR:" in text_upper or "CHOICE:" in text_upper:
+                    if "RED" in text_upper:
                         action_type, content = "COLOR", "Red"
-                    elif "BLUE" in text.upper():
+                    elif "BLUE" in text_upper:
                         action_type, content = "COLOR", "Blue"
+                    elif any(k in text_upper for k in ("KEEP", "NO CHANGE", "UNCHANGED", "SAME")):
+                        # Map 'keep' to the agent's current color, fallback to preferred color
+                        keep_color = self.color if self.color else self.preferred_color
+                        action_type, content = "COLOR", keep_color
 
                 # Parse message actions
                 local_all_match = re.search(r"MESSAGE_LOCAL_ALL:\s*(.*)", text, re.IGNORECASE | re.DOTALL)
@@ -345,21 +440,22 @@ class Agent:
                 if target_match:
                     action_type, target, content = "MESSAGE_TO", target_match.group(1), target_match.group(2).strip()
 
-                # Always save reasoning, even if unclear
+                # Always save reasoning, even if unclear; attach round
                 if reasoning and reasoning not in ("N/A", "No response"):
                     async with self.lock:
-                        self.private_strategy.append(reasoning)
+                        self.private_strategy.append({'round': round_num, 'text': reasoning})
 
                 if action_type:
-                    return action_type, target, content, reasoning
+                    return action_type, target, content, reasoning, text
                 else:
-                    print(f"[Agent {self.node_id}]: Local model gave unclear response: '{text}'. Retrying in 5s...")
+                    print(f"[Agent {self.node_id}]: Local model gave unclear response: {repr(text)}. Retrying in 5s...")
                     for _ in range(5):
                         if self.simulation.stop_event.is_set():
                             break
                         await asyncio.sleep(1)
 
             except Exception as e:
+                # Avoid inspecting `text` here because it may not have been set
                 print(f"[Agent {self.node_id}]: Local Model Error: {e}. Retrying in 10s...")
                 for _ in range(10):
                     if self.simulation.stop_event.is_set():
@@ -380,6 +476,7 @@ class Simulation:
         self.public_message_board = []
         self.board_lock = asyncio.Lock()
         self._setup_agents()
+        self._write_graph_metadata()
 
     def _setup_agents(self):
         node_ids = list(self.graph.nodes())
@@ -395,8 +492,54 @@ class Simulation:
 
     def get_neighbors_of(self, agent):
         return [self.graph.nodes[n]['agent'] for n in self.graph.neighbors(agent.node_id)]
+    
+    def _write_graph_metadata(self):
+        """Write graph structure as metadata entry to the log."""
+        # Build edge list and node preferences
+        edges = list(self.graph.edges())
+        node_preferences = {}
+        for agent in self.agents:
+            node_preferences[str(agent.node_id)] = agent.preferred_color
+        
+        # Create metadata entry (written before round 1 entries)
+        self.log.append({
+            'timestamp': time.time(),
+            'round': 0,  # round 0 indicates metadata
+            'game_id': id(self),
+            'agent_id': None,
+            'action': 'graph_metadata',
+            'choice': None,
+            'reasoning': None,
+            'state': None,
+            'latency': None,
+            'prompt': None,
+            'prompt_summary': None,
+            'raw_model_text': None,
+            'model_text': None,
+            'neighbor_states': None,
+            'neighbor_ids': None,
+            'incoming_msgs': None,
+            'private_strategy': None,
+            'agent_color': None,
+            'agent_preference': None,
+            '_metadata': {
+                'graph_type': self.config.graph_type,
+                'num_agents': self.config.num_agents,
+                'network_density': self.config.network_density,
+                'edges': edges,
+                'node_preferences': node_preferences,
+                'num_red_agents': self.config.num_red_agents
+            }
+        })
 
-    async def log_action(self, round_num, agent_id, action, choice, reasoning, state, latency):
+    async def log_action(self, round_num, agent_id, action, choice, reasoning, state, latency, prompt=None, raw_model_text=None, model_text=None,
+                         neighbor_states=None, neighbor_ids=None, incoming_msgs=None, private_strategy=None, agent_color=None, agent_preference=None):
+        # Normalize prompt/model_text to strings to avoid None values and preserve newlines
+        prompt_text = prompt if prompt is not None else ""
+        model_text_str = model_text if model_text is not None else ""
+        # Create a short single-line summary useful for CSV/Excel previews
+        prompt_summary = str(prompt_text).replace('\n', '\\n')[:300]
+
         async with self.log_lock:
             self.log.append({
                 'timestamp': time.time(),
@@ -407,7 +550,17 @@ class Simulation:
                 'choice': choice, # The color or the message content
                 'reasoning': reasoning,
                 'state': state,
-                'latency': latency
+                'latency': latency,
+                'prompt': prompt_text,
+                'prompt_summary': prompt_summary,
+                'raw_model_text': raw_model_text if raw_model_text is not None else "",
+                'model_text': model_text_str,
+                'neighbor_states': neighbor_states,
+                'neighbor_ids': neighbor_ids,
+                'incoming_msgs': incoming_msgs,
+                'private_strategy': private_strategy,
+                'agent_color': agent_color,
+                'agent_preference': agent_preference
             })
 
     async def run_rounds(self):
