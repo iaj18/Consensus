@@ -6,6 +6,15 @@ import time
 import re
 from dataclasses import dataclass
 from openai import AsyncOpenAI 
+
+try:
+    from openai import AsyncOpenAI
+    from vllm import LLM, SamplingParams
+except ImportError:
+    # Define dummy classes if libraries are not installed, to allow type hinting
+    AsyncOpenAI = type('AsyncOpenAI', (object,), {})
+    LLM = type('LLM', (object,), {})
+
 COLORS = {"Red", "Blue"}
 
 # --- Configuration ---
@@ -25,7 +34,7 @@ class ExperimentConfig:
     graph_type: str = "erdos-renyi"
     max_rounds: int = 50
     
-    model_name: str = 'Qwen/Qwen2.5-7B-Instruct'
+    model_name: str = '/users/isabeljones.b5ck/Consensus/qwen_model'
     api_base: str = "http://localhost:8000/v1"
     api_key: str = "EMPTY"
 
@@ -48,6 +57,7 @@ def create_network(config: ExperimentConfig):
 
 class Agent:
     def __init__(self, node_id, simulation, config: ExperimentConfig, preferred_color, client: AsyncOpenAI):
+    def __init__(self, node_id, simulation, config: ExperimentConfig, preferred_color, client):
         self.node_id = node_id
         self.simulation = simulation
         self.config = config
@@ -241,11 +251,18 @@ class Agent:
 
         # --- LLM CALL ---
         start_ts = time.time()
+        # Check for local client (like Ollama)
         if hasattr(self.client, 'local_chat'):
             action_type, target, content, reasoning, raw_model_text = await self._call_local_model(full_prompt, "choice", round_num)
             # keep a cleaned/trimmed version as the filtered model_text
             model_text = raw_model_text.strip() if raw_model_text else ""
             latency = time.time() - start_ts
+        # Check for direct vLLM library usage
+        elif 'vllm' in str(type(self.client)): # Check if it's a vLLM LLM object
+            raw_model_text = await self._call_vllm_direct(full_prompt)
+            latency = time.time() - start_ts
+            action_type, target, content, reasoning = self._parse_response(raw_model_text)
+            model_text = raw_model_text.strip() if raw_model_text else ""
         else:
             raw_model_text = await self._call_vllm(full_prompt)
             latency = time.time() - start_ts
@@ -255,6 +272,7 @@ class Agent:
         # --- PARSING & EXECUTION ---
         # For vLLM (remote) clients, append reasoning to private strategy here with round
         if not hasattr(self.client, 'local_chat') and reasoning and reasoning not in ("N/A", "No response"):
+        if reasoning and reasoning not in ("N/A", "No response"):
             async with self.lock:
                 self.private_strategy.append({'round': round_num, 'text': reasoning})
         if action_type == "COLOR":
@@ -385,6 +403,27 @@ class Agent:
                 await asyncio.sleep(1)
         return None
 
+    async def _call_vllm_direct(self, prompt):
+        """Calls the vLLM engine directly using the library-style API."""
+        # This is a synchronous call, so we run it in a thread to avoid blocking the event loop.
+        def generate():
+            sampling_params = SamplingParams(temperature=0.7, max_tokens=100)
+            try:
+                # The generate method expects a list of prompts
+                outputs = self.client.generate([prompt], sampling_params)
+                # Return the text from the first output of the first prompt
+                if outputs:
+                    return outputs[0].outputs[0].text
+                return None
+            except Exception as e:
+                print(f"vLLM direct generation error: {e}")
+                return None
+
+        if self.simulation.stop_event.is_set():
+            return None
+
+        return await asyncio.to_thread(generate)
+
     async def _call_local_model(self, prompt, purpose, round_num):
         """
         Calls a local model via the client (e.g., Ollama). Accepts color or message actions, and always saves reasoning.
@@ -466,6 +505,7 @@ class Agent:
 
 class Simulation:
     def __init__(self, config: ExperimentConfig, client: AsyncOpenAI):
+    def __init__(self, config: ExperimentConfig, client):
         self.config = config
         self.client = client
         self.graph = create_network(config)
