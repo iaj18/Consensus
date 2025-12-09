@@ -11,6 +11,8 @@ log_rounds*.jsonl
 *.jpeg
 *.pdf
 
+*.sh
+
 # Python caches / bytecode
 __pycache__/
 *.py[cod]
