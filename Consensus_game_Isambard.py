@@ -34,7 +34,7 @@ class ExperimentConfig:
     graph_type: str = "erdos-renyi"
     max_rounds: int = 50
     
-    model_name: str = '/users/isabeljones.b5ck/Consensus/qwen_model'
+    model_name: str = os.path.expanduser("~/Consensus/qwen_model")
     api_base: str = "http://localhost:8000/v1"
     api_key: str = "EMPTY"
 
