@@ -56,7 +56,6 @@ def create_network(config: ExperimentConfig):
 
 
 class Agent:
-    def __init__(self, node_id, simulation, config: ExperimentConfig, preferred_color, client: AsyncOpenAI):
     def __init__(self, node_id, simulation, config: ExperimentConfig, preferred_color, client):
         self.node_id = node_id
         self.simulation = simulation
@@ -271,7 +270,6 @@ class Agent:
 
         # --- PARSING & EXECUTION ---
         # For vLLM (remote) clients, append reasoning to private strategy here with round
-        if not hasattr(self.client, 'local_chat') and reasoning and reasoning not in ("N/A", "No response"):
         if reasoning and reasoning not in ("N/A", "No response"):
             async with self.lock:
                 self.private_strategy.append({'round': round_num, 'text': reasoning})
@@ -504,7 +502,6 @@ class Agent:
 
 
 class Simulation:
-    def __init__(self, config: ExperimentConfig, client: AsyncOpenAI):
     def __init__(self, config: ExperimentConfig, client):
         self.config = config
         self.client = client
