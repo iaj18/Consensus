@@ -5,6 +5,10 @@
 # but allow pulling logs generated on other machines
 log_rounds*.jsonl
 
+test*.py
+
+*.pyc
+
 # Ignore generated chart and graph images
 *.png
 *.jpg
