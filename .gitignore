@@ -4,6 +4,7 @@
 # Ignore generated JSONL log files (log_rounds*.jsonl) from current machine
 # but allow pulling logs generated on other machines
 log_rounds*.jsonl
+!*b5ck*.jsonl
 
 test*.py
 
