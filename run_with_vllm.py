@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import pandas as pd
 import json
+import os
 from openai import AsyncOpenAI
 from Consensus_game_Isambard import ExperimentConfig, Simulation
 

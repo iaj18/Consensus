@@ -5,6 +5,7 @@ import random
 import time
 import re
 from dataclasses import dataclass
+import os
 from openai import AsyncOpenAI 
 
 try:
