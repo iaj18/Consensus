@@ -360,12 +360,14 @@ class Agent:
             reasoning = reasoning_match.group(1).strip()
 
         # --- 2. Check Action: COLOR ---
-        if "COLOR:" in text_upper:
-            # Check for Red/Blue specifically to avoid false positives
-            if "RED" in text_upper: return ("COLOR", None, "Red", reasoning)
-            if "BLUE" in text_upper: return ("COLOR", None, "Blue", reasoning)
+        # Use regex to find the specific color mentioned after the tag, avoiding reasoning text
+        color_match = re.search(r"COLOR:\s*(.*)", text, re.IGNORECASE)
+        if color_match:
+            val = color_match.group(1).upper()
+            if "RED" in val: return ("COLOR", None, "Red", reasoning)
+            if "BLUE" in val: return ("COLOR", None, "Blue", reasoning)
             # Accept 'keep' style responses
-            if any(k in text_upper for k in ("KEEP", "NO CHANGE", "UNCHANGED", "SAME")):
+            if any(k in val for k in ("KEEP", "NO CHANGE", "UNCHANGED", "SAME")):
                 # Map KEEP to the agent's current color if available
                 curr = self.color if self.color else self.preferred_color
                 return ("COLOR", None, curr, reasoning)
@@ -477,13 +479,14 @@ class Agent:
                     reasoning = reasoning_match.group(1).strip()
 
                 # Parse color choice, including synonyms for 'keep'
-                text_upper = text.upper()
-                if "COLOR:" in text_upper or "CHOICE:" in text_upper:
-                    if "RED" in text_upper:
+                color_match = re.search(r"(?:COLOR|CHOICE):\s*(.*)", text, re.IGNORECASE)
+                if color_match:
+                    val = color_match.group(1).upper()
+                    if "RED" in val:
                         action_type, content = "COLOR", "Red"
-                    elif "BLUE" in text_upper:
+                    elif "BLUE" in val:
                         action_type, content = "COLOR", "Blue"
-                    elif any(k in text_upper for k in ("KEEP", "NO CHANGE", "UNCHANGED", "SAME")):
+                    elif any(k in val for k in ("KEEP", "NO CHANGE", "UNCHANGED", "SAME")):
                         # Map 'keep' to the agent's current color, fallback to preferred color
                         keep_color = self.color if self.color else self.preferred_color
                         action_type, content = "COLOR", keep_color
