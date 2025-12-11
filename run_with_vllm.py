@@ -13,6 +13,7 @@ async def main():
     parser.add_argument('--api_key', type=str, default='EMPTY', help='API key for vLLM')
     parser.add_argument('--rounds', type=int, default=50, help='Number of rounds')
     parser.add_argument('--conversation_mode', type=str, choices=['none','local','global'], default='local', help='Conversation mode')
+    parser.add_argument('--num_agents', type=int, default=36, help='Number of agents')
     args = parser.parse_args()
 
     cfg = ExperimentConfig(
@@ -20,7 +21,8 @@ async def main():
         max_rounds=args.rounds,
         model_name=args.model,
         api_base=args.api_base,
-        api_key=args.api_key
+        api_key=args.api_key,
+        num_agents=args.num_agents
     )
     client = AsyncOpenAI(base_url=args.api_base, api_key=args.api_key)
     sim = Simulation(cfg, client)

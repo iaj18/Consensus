@@ -181,7 +181,7 @@ class Agent:
 
         return neighbor_states, neighbor_ids, messages_text, private_strategy_text, private_strategy_list, chronology_text
 
-    async def act(self, round_num):
+    async def step_1_decide(self, round_num):
         neighbor_states, neighbor_ids, incoming_msgs, private_strategy_text, private_strategy_list, chronology_text = await self.get_environment_state()
 
         # --- PROMPT CONSTRUCTION ---
@@ -269,7 +269,28 @@ class Agent:
             action_type, target, content, reasoning = self._parse_response(raw_model_text)
             model_text = raw_model_text.strip() if raw_model_text else ""
 
-        # --- PARSING & EXECUTION ---
+        return {
+            'action_type': action_type,
+            'target': target,
+            'content': content,
+            'reasoning': reasoning,
+            'latency': latency,
+            'full_prompt': full_prompt,
+            'raw_model_text': raw_model_text,
+            'model_text': model_text,
+            'neighbor_states': neighbor_states,
+            'neighbor_ids': neighbor_ids,
+            'incoming_msgs': incoming_msgs,
+            'private_strategy_list': private_strategy_list
+        }
+
+    async def step_2_update(self, round_num, decision):
+        action_type = decision['action_type']
+        target = decision['target']
+        content = decision['content']
+        reasoning = decision['reasoning']
+
+        # --- EXECUTION ---
         # For vLLM (remote) clients, append reasoning to private strategy here with round
         if reasoning and reasoning not in ("N/A", "No response"):
             async with self.lock:
@@ -277,9 +298,9 @@ class Agent:
         if action_type == "COLOR":
             async with self.lock:
                 self.color = content
-            await self.simulation.log_action(round_num, self.node_id, "set_color", content, reasoning, str(neighbor_states), latency,
-                                             prompt=full_prompt, raw_model_text=raw_model_text, model_text=model_text,
-                                             neighbor_states=neighbor_states, neighbor_ids=neighbor_ids, incoming_msgs=incoming_msgs, private_strategy=private_strategy_list, agent_color=self.color, agent_preference=self.preferred_color)
+            await self.simulation.log_action(round_num, self.node_id, "set_color", content, reasoning, str(decision['neighbor_states']), decision['latency'],
+                                             prompt=decision['full_prompt'], raw_model_text=decision['raw_model_text'], model_text=decision['model_text'],
+                                             neighbor_states=decision['neighbor_states'], neighbor_ids=decision['neighbor_ids'], incoming_msgs=decision['incoming_msgs'], private_strategy=decision['private_strategy_list'], agent_color=self.color, agent_preference=self.preferred_color)
             print(f"[{self.node_id}] Set Color: {content}")
 
         elif action_type == "MESSAGE_LOCAL_ALL":
@@ -288,9 +309,9 @@ class Agent:
                 async with recipient.lock:
                     # Append with round number
                     recipient.mailbox.append((self.node_id, content, round_num))
-            await self.simulation.log_action(round_num, self.node_id, "msg_local_all", content, reasoning, str(neighbor_states), latency,
-                                             prompt=full_prompt, raw_model_text=raw_model_text, model_text=model_text,
-                                             neighbor_states=neighbor_states, neighbor_ids=neighbor_ids, incoming_msgs=incoming_msgs, private_strategy=private_strategy_list, agent_color=self.color, agent_preference=self.preferred_color)
+            await self.simulation.log_action(round_num, self.node_id, "msg_local_all", content, reasoning, str(decision['neighbor_states']), decision['latency'],
+                                             prompt=decision['full_prompt'], raw_model_text=decision['raw_model_text'], model_text=decision['model_text'],
+                                             neighbor_states=decision['neighbor_states'], neighbor_ids=decision['neighbor_ids'], incoming_msgs=decision['incoming_msgs'], private_strategy=decision['private_strategy_list'], agent_color=self.color, agent_preference=self.preferred_color)
             print(f"[{self.node_id}] -> [All Neighbors]: {content}")
 
         elif action_type == "MESSAGE_TO":
@@ -301,9 +322,9 @@ class Agent:
                 if recipient:
                     async with recipient.lock:
                         recipient.mailbox.append((self.node_id, content, round_num))
-                    await self.simulation.log_action(round_num, self.node_id, f"msg_to_{target_id}", content, reasoning, str(neighbor_states), latency,
-                                                     prompt=full_prompt, raw_model_text=raw_model_text, model_text=model_text,
-                                                     neighbor_states=neighbor_states, neighbor_ids=neighbor_ids, incoming_msgs=incoming_msgs, private_strategy=private_strategy_list, agent_color=self.color, agent_preference=self.preferred_color)
+                    await self.simulation.log_action(round_num, self.node_id, f"msg_to_{target_id}", content, reasoning, str(decision['neighbor_states']), decision['latency'],
+                                                     prompt=decision['full_prompt'], raw_model_text=decision['raw_model_text'], model_text=decision['model_text'],
+                                                     neighbor_states=decision['neighbor_states'], neighbor_ids=decision['neighbor_ids'], incoming_msgs=decision['incoming_msgs'], private_strategy=decision['private_strategy_list'], agent_color=self.color, agent_preference=self.preferred_color)
                     print(f"[{self.node_id}] -> [{target_id}]: {content}")
             except ValueError:
                 print(f"[{self.node_id}] Failed to parse target ID: '{target}'")
@@ -314,16 +335,16 @@ class Agent:
                 entry = f"{self.config.opponent_label} {self.node_id}: {content}"
                 # Store public posts with the round number
                 self.simulation.public_message_board.append((round_num, entry))
-            await self.simulation.log_action(round_num, self.node_id, "broadcast", content, reasoning, str(neighbor_states), latency,
-                                             prompt=full_prompt, raw_model_text=raw_model_text, model_text=model_text,
-                                             neighbor_states=neighbor_states, neighbor_ids=neighbor_ids, incoming_msgs=incoming_msgs, private_strategy=private_strategy_list, agent_color=self.color, agent_preference=self.preferred_color)
+            await self.simulation.log_action(round_num, self.node_id, "broadcast", content, reasoning, str(decision['neighbor_states']), decision['latency'],
+                                             prompt=decision['full_prompt'], raw_model_text=decision['raw_model_text'], model_text=decision['model_text'],
+                                             neighbor_states=decision['neighbor_states'], neighbor_ids=decision['neighbor_ids'], incoming_msgs=decision['incoming_msgs'], private_strategy=decision['private_strategy_list'], agent_color=self.color, agent_preference=self.preferred_color)
             print(f"[{self.node_id}] Broadcast: {content}")
 
         else:
             # Log 'no action' cases (e.g., unclear response) for debugging
-            await self.simulation.log_action(round_num, self.node_id, "no_action", None, reasoning, str(neighbor_states), latency,
-                                             prompt=full_prompt, raw_model_text=raw_model_text, model_text=model_text,
-                                             neighbor_states=neighbor_states, neighbor_ids=neighbor_ids, incoming_msgs=incoming_msgs, private_strategy=private_strategy_list, agent_color=self.color, agent_preference=self.preferred_color)
+            await self.simulation.log_action(round_num, self.node_id, "no_action", None, reasoning, str(decision['neighbor_states']), decision['latency'],
+                                             prompt=decision['full_prompt'], raw_model_text=decision['raw_model_text'], model_text=decision['model_text'],
+                                             neighbor_states=decision['neighbor_states'], neighbor_ids=decision['neighbor_ids'], incoming_msgs=decision['incoming_msgs'], private_strategy=decision['private_strategy_list'], agent_color=self.color, agent_preference=self.preferred_color)
 
     def _parse_response(self, text):
         if not text: return ("NONE", None, None, "No response")
@@ -607,8 +628,12 @@ class Simulation:
         for round_num in range(1, self.config.max_rounds + 1):
             print(f"--- Round {round_num} ---")
             
-            # CRITICAL CHANGE: Run all agents at once, wait for all to finish
-            await asyncio.gather(*(a.act(round_num) for a in self.agents))
+            # 1. DECIDE PHASE: All agents read state and compute action (simultaneous)
+            decisions = await asyncio.gather(*(a.step_1_decide(round_num) for a in self.agents))
+            
+            # 2. UPDATE PHASE: Apply actions and log
+            for agent, decision in zip(self.agents, decisions):
+                await agent.step_2_update(round_num, decision)
             
             # Check Consensus immediately after the round finishes
             if self.check_consensus():
