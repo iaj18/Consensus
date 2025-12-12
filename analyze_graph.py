@@ -502,7 +502,7 @@ def visualize_node_activity(activity, output_path='node_activity.png'):
     bars = plt.bar(x_pos, changes, color='steelblue', edgecolor='navy', alpha=0.7)
     
     # Color bars by activity level (more changes = warmer color)
-    max_changes = max(changes) if changes else 1
+    max_changes = max(changes) if changes and max(changes)!= 0 else 1
     colors_map = plt.cm.RdYlGn_r([(c / max_changes) for c in changes])
     for bar, color in zip(bars, colors_map):
         bar.set_color(color)

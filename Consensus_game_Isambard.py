@@ -27,10 +27,11 @@ class ExperimentConfig:
     payoff_consensus_any: float = 0.15
     payoff_consensus_preferred: float = 0.20
     
-    num_red_agents: int = 5
-    opponent_label: str = "agent" # "human", "LLM", "agent"
+    
+    opponent_label: str = "LLM" # "human", "LLM", "agent"
     
     num_agents: int = 10
+    num_red_agents: int = num_agents/2
     network_density: float = 0.8
     graph_type: str = "erdos-renyi"
     max_rounds: int = 50
@@ -417,7 +418,7 @@ class Agent:
                         {"role": "user", "content": prompt}
                     ],
                     temperature=0.7,
-                    max_tokens=100
+                    max_tokens=512
                 )
                 return response.choices[0].message.content
             except Exception as e:
@@ -429,7 +430,7 @@ class Agent:
         """Calls the vLLM engine directly using the library-style API."""
         # This is a synchronous call, so we run it in a thread to avoid blocking the event loop.
         def generate():
-            sampling_params = SamplingParams(temperature=0.7, max_tokens=100)
+            sampling_params = SamplingParams(temperature=0.7, max_tokens=512)
             try:
                 # The generate method expects a list of prompts
                 outputs = self.client.generate([prompt], sampling_params)
@@ -474,7 +475,7 @@ class Agent:
                 content = None
 
                 # Parse reasoning
-                reasoning_match = re.search(r"REASONING:\s*(.*?)(?=\n|COLOR:|MESSAGE|CHOICE:|$)", text, re.IGNORECASE | re.DOTALL)
+                reasoning_match = re.search(r"REASONING:\s*([\s\S]*?)\s*ACTION:", text, re.IGNORECASE | re.DOTALL)
                 if reasoning_match:
                     reasoning = reasoning_match.group(1).strip()
 
