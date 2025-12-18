@@ -8,7 +8,7 @@ from Consensus_game_Isambard import ExperimentConfig, Simulation
 
 async def main():
     parser = argparse.ArgumentParser(description="Run Consensus simulation with vLLM backend.")
-    parser.add_argument('--model', type=str, default=os.path.expanduser("~/Consensus/qwen_model"), help='Model name for vLLM')
+    parser.add_argument('--model', type=str, default=os.path.expanduser("/projects/b5ck/isabeljones_data/Consensus"), help='Model name for vLLM')
     parser.add_argument('--api_base', type=str, default='http://localhost:8000/v1', help='vLLM API base URL')
     parser.add_argument('--api_key', type=str, default='EMPTY', help='API key for vLLM')
     parser.add_argument('--rounds', type=int, default=50, help='Number of rounds')
