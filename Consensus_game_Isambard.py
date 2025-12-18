@@ -31,7 +31,7 @@ class ExperimentConfig:
     opponent_label: str = "LLM" # "human", "LLM", "agent"
     
     num_agents: int = 10
-    num_red_agents: int = num_agents/2
+    num_red_agents: int = num_agents // 2
     network_density: float = 0.8
     graph_type: str = "erdos-renyi"
     max_rounds: int = 50
@@ -544,7 +544,7 @@ class Simulation:
     def _setup_agents(self):
         node_ids = list(self.graph.nodes())
         random.shuffle(node_ids)
-        num_red = min(self.config.num_red_agents, self.config.num_agents)
+        num_red = int(min(self.config.num_red_agents, self.config.num_agents))
         red_ids = node_ids[:num_red]
         
         for nid in self.graph.nodes():
