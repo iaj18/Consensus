@@ -10,6 +10,10 @@ test*.py
 
 *.pyc
 
+*DeepseekR1_model
+
+*download_model.py
+
 # Ignore generated chart and graph images
 *.png
 *.jpg
