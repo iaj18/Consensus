@@ -129,11 +129,13 @@ class Agent:
             if mailbox_copy:
                 # Format: "Round 2 - agent 3: Hello"
                 # Show ALL messages received so far, preserving them for all future prompts
-                msgs = [f"Round {rnd} - {self.config.opponent_label} {sid}: {text}" for sid, text, rnd in mailbox_copy]
+                # Truncate to last 15 messages to prevent context overflow
+                msgs = [f"Round {rnd} - {self.config.opponent_label} {sid}: {text}" for sid, text, rnd in mailbox_copy[-15:]]
                 messages_text = "\n".join(msgs)
 
             if strategy_copy:
-                private_strategy_text = "\n".join([f"Round {s['round']}: {s['text']}" for s in strategy_copy])
+                # Truncate to last 10 strategy entries
+                private_strategy_text = "\n".join([f"Round {s['round']}: {s['text']}" for s in strategy_copy[-10:]])
                     
         elif self.config.conversation_mode == "global":
             async with self.simulation.board_lock:
@@ -154,13 +156,13 @@ class Agent:
                 private_strategy_list = list(self.private_strategy)
 
         # --- Build chronological history (color changes, public broadcasts, private msgs, strategy entries)
-        # Limit to last 25 rounds to keep prompts manageable
+        # Limit to last 10 rounds to keep prompts manageable and avoid context overflow
         chronology_lines = []
         async with self.simulation.log_lock:
             # Only include events from the agent itself and its neighbours
             relevant_agent_ids = {self.node_id} | set(n.node_id for n in neighbors)
-            # Filter to last 25 rounds
-            max_round_shown = max((e.get('round', 0) for e in self.simulation.log), default=0) - 25
+            # Filter to last 10 rounds
+            max_round_shown = max((e.get('round', 0) for e in self.simulation.log), default=0) - 10
             for entry in sorted(self.simulation.log, key=lambda e: e.get('round', 0)):
                 aid = entry.get('agent_id')
                 act = entry.get('action')
@@ -388,6 +390,7 @@ class Agent:
         # Look for REASONING: followed by anything until a newline or end of string
         # This regex captures reasoning regardless of where it is in the text
         reasoning_match = re.search(r"REASONING:\s*([\s\S]*?)\s*ACTION:|CHOICE:|MESSAGE_|", text, re.IGNORECASE | re.DOTALL)
+        reasoning_match = re.search(r"REASONING:\s*([\s\S]*?)\s*(?:ACTION:|CHOICE:|MESSAGE_|$)", text, re.IGNORECASE | re.DOTALL)
         if reasoning_match:
             reasoning = reasoning_match.group(1).strip()
 
