@@ -14,6 +14,7 @@ async def main():
     parser.add_argument('--rounds', type=int, default=50, help='Number of rounds')
     parser.add_argument('--conversation_mode', type=str, choices=['none','local','global'], default='local', help='Conversation mode')
     parser.add_argument('--num_agents', type=int, default=36, help='Number of agents')
+    parser.add_argument('--model_name', type=str, default='DeepseekR1', help='Model name for vLLM')
     args = parser.parse_args()
 
     cfg = ExperimentConfig(
@@ -31,7 +32,7 @@ async def main():
     from datetime import datetime
     model_safe = args.model.replace('/', '_').replace(':', '_').replace(' ', '_')
     ts = datetime.now().strftime('%Y%m%dT%H%M%S')
-    out_name = f"log_rounds{args.rounds}_mode{args.conversation_mode}_model{model_safe}_{ts}.jsonl"
+    out_name = f"model{model_safe}_convo_mode{args.conversation_mode}_{ts}.jsonl"
     # Write JSON-lines to preserve multiline prompts and model outputs
     with open(out_name, 'w', encoding='utf-8') as fh:
         for entry in res['log']:

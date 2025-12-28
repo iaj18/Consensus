@@ -7,6 +7,10 @@ import re
 from dataclasses import dataclass
 import os
 from openai import AsyncOpenAI 
+import json
+from typing import Optional
+from pydantic import BaseModel, Field
+from enum import Enum
 
 try:
     from openai import AsyncOpenAI
@@ -17,6 +21,21 @@ except ImportError:
     LLM = type('LLM', (object,), {})
 
 COLORS = {"Red", "Blue"}
+
+# --- Data Models ---
+
+class ActionType(str, Enum):
+    COLOR = "COLOR"
+    MESSAGE_TO = "MESSAGE_TO"
+    MESSAGE_LOCAL_ALL = "MESSAGE_LOCAL_ALL"
+    MESSAGE_ALL = "MESSAGE_ALL"
+    NONE = "NONE"
+
+class AgentDecision(BaseModel):
+    reasoning: str = Field(description="The reasoning behind the decision.")
+    action_type: ActionType = Field(description="The type of action to take.")
+    target: Optional[int] = Field(default=None, description="The target agent ID if sending a direct message.")
+    content: str = Field(description="The content of the action. For COLOR, this must be 'Red' or 'Blue'. For messages, this is the message text.")
 
 # --- Configuration ---
 
@@ -30,7 +49,7 @@ class ExperimentConfig:
     
     opponent_label: str = "LLM" # "human", "LLM", "agent"
     
-    num_agents: int = 10
+    num_agents: int = 36
     num_red_agents: int = num_agents // 2
     network_density: float = 0.8
     graph_type: str = "erdos-renyi"
@@ -265,9 +284,21 @@ class Agent:
             action_type, target, content, reasoning = self._parse_response(raw_model_text)
             model_text = raw_model_text.strip() if raw_model_text else ""
         else:
-            raw_model_text = await self._call_vllm(full_prompt)
+            # Use vLLM built-in JSON schema formatting
+            raw_model_text = await self._call_vllm(full_prompt, use_json_schema=True)
             latency = time.time() - start_ts
-            action_type, target, content, reasoning = self._parse_response(raw_model_text)
+            
+            try:
+                # Parse the JSON response
+                data = json.loads(raw_model_text)
+                action_type = data.get("action_type")
+                target = data.get("target")
+                content = data.get("content")
+                reasoning = data.get("reasoning")
+            except (json.JSONDecodeError, TypeError):
+                # Fallback to regex parsing if JSON fails
+                action_type, target, content, reasoning = self._parse_response(raw_model_text)
+                
             model_text = raw_model_text.strip() if raw_model_text else ""
 
         return {
@@ -317,7 +348,7 @@ class Agent:
 
         elif action_type == "MESSAGE_TO":
             try:
-                target_id = int(target)
+                target_id = int(target) if target is not None else -1
                 neighbors = self.simulation.get_neighbors_of(self)
                 recipient = next((n for n in neighbors if n.node_id == target_id), None)
                 if recipient:
@@ -327,7 +358,7 @@ class Agent:
                                                      prompt=decision['full_prompt'], raw_model_text=decision['raw_model_text'], model_text=decision['model_text'],
                                                      neighbor_states=decision['neighbor_states'], neighbor_ids=decision['neighbor_ids'], incoming_msgs=decision['incoming_msgs'], private_strategy=decision['private_strategy_list'], agent_color=self.color, agent_preference=self.preferred_color)
                     print(f"[{self.node_id}] -> [{target_id}]: {content}")
-            except ValueError:
+            except (ValueError, TypeError):
                 print(f"[{self.node_id}] Failed to parse target ID: '{target}'")
                 pass
 
@@ -356,7 +387,7 @@ class Agent:
         reasoning = "N/A"
         # Look for REASONING: followed by anything until a newline or end of string
         # This regex captures reasoning regardless of where it is in the text
-        reasoning_match = re.search(r"REASONING:\s*(.*?)(?=\n|COLOR:|MESSAGE|CHOICE:|$)", text, re.IGNORECASE | re.DOTALL)
+        reasoning_match = re.search(r"REASONING:\s*([\s\S]*?)\s*ACTION:|CHOICE:|MESSAGE_|", text, re.IGNORECASE | re.DOTALL)
         if reasoning_match:
             reasoning = reasoning_match.group(1).strip()
 
@@ -406,20 +437,31 @@ class Agent:
         # Fallback if reasoning was found but no valid action
         return ("NONE", None, None, reasoning)
 
-    async def _call_vllm(self, prompt):
+    async def _call_vllm(self, prompt, use_json_schema=False):
         retries = 3
         for _ in range(retries):
             if self.simulation.stop_event.is_set(): return None
             try:
-                response = await self.client.chat.completions.create(
-                    model=self.config.model_name,
-                    messages=[
+                kwargs = {
+                    "model": self.config.model_name,
+                    "messages": [
                         {"role": "system", "content": "You are a game agent. Follow formatting strictly."},
                         {"role": "user", "content": prompt}
                     ],
-                    temperature=0.7,
-                    max_tokens=512
-                )
+                    "temperature": 0.7,
+                    "max_tokens": 512
+                }
+                
+                if use_json_schema:
+                    kwargs["response_format"] = {
+                        "type": "json_schema",
+                        "json_schema": {
+                            "name": "agent_decision",
+                            "schema": AgentDecision.model_json_schema()
+                        }
+                    }
+
+                response = await self.client.chat.completions.create(**kwargs)
                 return response.choices[0].message.content
             except Exception as e:
                 print(f"API Error: {e}")
