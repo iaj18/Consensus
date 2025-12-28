@@ -32,7 +32,7 @@ async def main():
     from datetime import datetime
     model_safe = args.model.replace('/', '_').replace(':', '_').replace(' ', '_')
     ts = datetime.now().strftime('%Y%m%dT%H%M%S')
-    out_name = f"model{model_safe}_convo_mode{args.conversation_mode}_{ts}.jsonl"
+    out_name = f"model{args.model_name}_convo_mode{args.conversation_mode}_{ts}.jsonl"
     # Write JSON-lines to preserve multiline prompts and model outputs
     with open(out_name, 'w', encoding='utf-8') as fh:
         for entry in res['log']:
