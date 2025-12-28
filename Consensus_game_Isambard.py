@@ -389,7 +389,6 @@ class Agent:
         reasoning = "N/A"
         # Look for REASONING: followed by anything until a newline or end of string
         # This regex captures reasoning regardless of where it is in the text
-        reasoning_match = re.search(r"REASONING:\s*([\s\S]*?)\s*ACTION:|CHOICE:|MESSAGE_|", text, re.IGNORECASE | re.DOTALL)
         reasoning_match = re.search(r"REASONING:\s*([\s\S]*?)\s*(?:ACTION:|CHOICE:|MESSAGE_|$)", text, re.IGNORECASE | re.DOTALL)
         if reasoning_match:
             reasoning = reasoning_match.group(1).strip()
