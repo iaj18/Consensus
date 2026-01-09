@@ -894,9 +894,58 @@ def main():
     parser.add_argument('--no-stubbornness', action='store_true', help='Skip stubbornness analysis')
     parser.add_argument('--stubbornness-output', default='stubbornness_per_agent.png', help='Output path for stubbornness plot')
     parser.add_argument('--stubbornness-centrality-output', default='centrality_stubbornness.png', help='Output path for stubbornness vs centrality plot')
+    parser.add_argument('--compare-files', nargs='+', help='List of log files to compare communication distributions')
     
     args = parser.parse_args()
     
+    # --- Comparison Mode ---
+    if args.compare_files:
+        print(f"Comparing communication distributions for {len(args.compare_files)} files...")
+        data_dict = {}
+        for fpath_str in args.compare_files:
+            fpath = Path(fpath_str)
+            if not fpath.exists():
+                print(f"Warning: File {fpath} does not exist. Skipping.")
+                continue
+            
+            entries = load_log(fpath)
+            # Extract rounds
+            rounds_set = set()
+            for e in entries:
+                r = e.get('round')
+                if r is not None and r != 0:
+                    rounds_set.add(r)
+            rounds = sorted(rounds_set)
+            
+            if not rounds:
+                print(f"Warning: No rounds found in {fpath.name}")
+                continue
+
+            comm_per_round = calculate_communication_per_round(entries, rounds)
+            # Create list of counts aligned with rounds
+            counts = [comm_per_round[r] for r in rounds]
+            data_dict[fpath.name] = counts
+        
+        if len(data_dict) < 2:
+            print("Error: Need at least 2 valid files to compare.")
+            return
+
+        try:
+            df = calculate_pairwise_effect_sizes(data_dict)
+            print("\nPairwise Effect Sizes (Communication per Round):")
+            print(df.to_string())
+            
+            # Optional: Save to CSV
+            csv_name = "effect_sizes_communication.csv"
+            df.to_csv(csv_name, index=False)
+            print(f"\nSaved effect sizes to {csv_name}")
+            
+        except Exception as e:
+            print(f"Error calculating effect sizes: {e}")
+            print("Ensure numpy, pandas, and scipy are installed.")
+            
+        return # Exit after comparison
+
     # Find log file
     if args.logfile:
         log_path = Path(args.logfile)
@@ -985,6 +1034,91 @@ def main():
 
     return G, metrics, agent_prefs
 
+import numpy as np
+import pandas as pd
+from scipy import stats
+from itertools import combinations
+
+def calculate_pairwise_effect_sizes(data_dict):
+    """
+    Calculates effect sizes between all pairs of datasets.
+    Returns a DataFrame summarizing the results.
+    """
+    results = []
+    
+    # Get all unique pairs of datasets
+    pairs = list(combinations(data_dict.keys(), 2))
+    
+    for name_a, name_b in pairs:
+        data_a = np.array(data_dict[name_a])
+        data_b = np.array(data_dict[name_b])
+        
+        # 1. Normality Check (Shapiro-Wilk)
+        # We need both to be normal to use Parametric Effect Size
+        _, p_a = stats.shapiro(data_a)
+        _, p_b = stats.shapiro(data_b)
+        is_normal = (p_a > 0.05) and (p_b > 0.05)
+        
+        # 2. Calculate Effect Size
+        if is_normal:
+            # --- Parametric: Cohen's d ---
+            # d = (Mean1 - Mean2) / Pooled Standard Deviation
+            n1, n2 = len(data_a), len(data_b)
+            var1, var2 = np.var(data_a, ddof=1), np.var(data_b, ddof=1)
+            
+            # Pooled SD formula
+            s_pooled = np.sqrt(((n1 - 1) * var1 + (n2 - 1) * var2) / (n1 + n2 - 2))
+            
+            diff = np.mean(data_a) - np.mean(data_b)
+            effect_size = diff / s_pooled
+            metric = "Cohen's d"
+            
+        else:
+            # --- Non-Parametric: Rank-Biserial Correlation (r) ---
+            # Derived from Mann-Whitney U
+            # r ranges from -1 to 1. 
+            u_stat, _ = stats.mannwhitneyu(data_a, data_b)
+            n1, n2 = len(data_a), len(data_b)
+            
+            # r = 1 - (2U / (n1 * n2))
+            effect_size = 1 - (2 * u_stat) / (n1 * n2)
+            metric = "Rank-Biserial r"
+
+        # Store result
+        results.append({
+            'Group 1': name_a,
+            'Group 2': name_b,
+            'Distribution': 'Normal' if is_normal else 'Non-Normal',
+            'Metric': metric,
+            'Effect Size': round(effect_size, 3),
+            'Magnitude': interpret_effect(effect_size, metric)
+        })
+
+    return pd.DataFrame(results)
+
+def interpret_effect(value, metric):
+    """Rough guide to interpreting effect size magnitude."""
+    abs_val = abs(value)
+    if metric == "Cohen's d":
+        if abs_val < 0.2: return "Negligible"
+        if abs_val < 0.5: return "Small"
+        if abs_val < 0.8: return "Medium"
+        return "Large"
+    else: # Rank-Biserial r
+        if abs_val < 0.1: return "Negligible"
+        if abs_val < 0.3: return "Small"
+        if abs_val < 0.5: return "Medium"
+        return "Large"
+
+# --- Usage Example ---
+# datasets = {
+#     'Baseline': [10, 12, 11, 14, 10, 11, 12, 13],
+#     'Algo_V1': [14, 15, 14, 16, 15, 14, 15, 16],
+#     'Algo_V2': [10, 11, 10, 12, 11, 10, 11, 12]  # Similar to Baseline
+# }
+
+# df_results = calculate_pairwise_effect_sizes(datasets)
+# print(df_results)
 
 if __name__ == '__main__':
     main()
