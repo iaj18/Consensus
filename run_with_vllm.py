@@ -24,6 +24,7 @@ async def main():
         api_base=args.api_base,
         api_key=args.api_key,
         num_agents=args.num_agents
+        graph_type=args.graph_type
     )
     client = AsyncOpenAI(base_url=args.api_base, api_key=args.api_key)
     sim = Simulation(cfg, client)
