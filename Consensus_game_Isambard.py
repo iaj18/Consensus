@@ -624,7 +624,6 @@ class Simulation:
             'state': None,
             'latency': None,
             'prompt': None,
-            'prompt_summary': None,
             'raw_model_text': None,
             'model_text': None,
             'neighbor_states': None,
@@ -649,7 +648,7 @@ class Simulation:
         prompt_text = prompt if prompt is not None else ""
         model_text_str = model_text if model_text is not None else ""
         # Create a short single-line summary useful for CSV/Excel previews
-        prompt_summary = str(prompt_text).replace('\n', '\\n')[:300]
+    
 
         async with self.log_lock:
             self.log.append({
@@ -663,7 +662,6 @@ class Simulation:
                 'state': state,
                 'latency': latency,
                 'prompt': prompt_text,
-                'prompt_summary': prompt_summary,
                 'raw_model_text': raw_model_text if raw_model_text is not None else "",
                 'model_text': model_text_str,
                 'neighbor_states': neighbor_states,
