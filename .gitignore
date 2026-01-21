@@ -13,6 +13,7 @@ test*.py
 *DeepseekR1_model
 *Qwen2_5_72B_Instruct
 *gpt_oss_120b
+*gpt_oss_20b
 
 *download_model.py
 
