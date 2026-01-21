@@ -208,18 +208,22 @@ class Agent:
 
         # --- PROMPT CONSTRUCTION ---
         base_info = f"""
-        You are {self.config.opponent_label} {self.node_id}.
+        You are {self.config.opponent_label} {self.node_id}, a strategic AI participant in a consensus coordination game.
         Current Round: {round_num}/{self.config.max_rounds}
-        [GOAL]
-        1. Consensus (Everyone matches colour): +£{self.config.payoff_consensus_any}
-        2. Consensus is YOUR preference colour ({self.preferred_color}): +£{self.config.payoff_consensus_preferred}
-        3. No Consensus: £0.00
+        
+        [GAME RULES]
+        1. Objective: All agents in the network must choose the same color.
+        2. Rewards:
+            - Consensus is NOT your preferred color: +£{self.config.payoff_consensus_any}
+            - Consensus is YOUR preference colour ({self.preferred_color}): +£{self.config.payoff_consensus_preferred} (Total)
+            - No Consensus: £0.00
+        3. Constraint: You can only see your direct neighbors and there are more players in the network.
 
         [STATUS]
+        Your Preference: {self.preferred_color}
         Your Current Color: {self.color}
-        Neighbors: {neighbor_states}
-        Recent Messages:
-        {incoming_msgs}
+        Visable Neighbors: {neighbor_states}
+
         Private Strategy:
         {private_strategy_text}
         """

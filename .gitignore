@@ -11,6 +11,8 @@ test*.py
 *.pyc
 
 *DeepseekR1_model
+*Qwen2_5_72B_Instruct
+*gpt_oss_120b
 
 *download_model.py
 
