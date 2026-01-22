@@ -16,6 +16,7 @@ test*.py
 *gpt_oss_120b
 *gpt_oss_20b
 *Chocolatine
+*Mistral_Large_Instruct_2407
 
 *download_model.py
 
