@@ -46,11 +46,10 @@ class ExperimentConfig:
     payoff_consensus_any: float = 0.15
     payoff_consensus_preferred: float = 0.20
     
-    
     opponent_label: str = "LLM" # "human", "LLM", "agent"
     
     num_agents: int = 36
-    num_red_agents: int = num_agents // 2
+    num_red_agents: int = None 
     network_density: float = 0.8
     graph_type: str = "erdos-renyi"
     max_rounds: int = 50
@@ -58,7 +57,10 @@ class ExperimentConfig:
     model_name: str = os.path.expanduser("~/Consensus/qwen_model")
     api_base: str = "http://localhost:8000/v1"
     api_key: str = "EMPTY"
-
+    def __post_init__(self):
+        # This is to ensure the num_red_agents will be half of the num_agents specified by the user (and not the just devided by the 36 specified here)
+        if self.num_red_agents is None:
+            self.num_red_agents = self.num_agents // 2
 # --- Graph Setup ---
 
 def create_network(config: ExperimentConfig):
@@ -95,7 +97,6 @@ class Agent:
         
         self.lock = asyncio.Lock()
 
-
     async def get_environment_state(self):
         """Gathers all data needed for the single prompt."""
         neighbors = self.simulation.get_neighbors_of(self)
@@ -111,49 +112,37 @@ class Agent:
         # 2. Get Incoming Messages (Mode dependent) and Private Strategy
         messages_text = "No new messages."
         private_strategy_text = "No private strategy."
-        
-        if self.config.conversation_mode == "local":
-            # Copy mailbox contents while holding the lock, but keep a history so
-            # agents can see *all* messages they have received so far.
-            # Also copy the agent's private strategy so it can be shown in prompts.
-            mailbox_copy = []
-            strategy_copy = []
-            async with self.lock:
-                if self.mailbox:
-                    # mailbox entries now are (sender_id, text, round)
-                    mailbox_copy = list(self.mailbox)
-                if self.private_strategy:
-                    # private_strategy entries are dicts with round/text
-                    strategy_copy = list(self.private_strategy)
 
-            if mailbox_copy:
-                # Format: "Round 2 - agent 3: Hello"
-                # Show ALL messages received so far, preserving them for all future prompts
-                # Truncate to last 15 messages to prevent context overflow
-                msgs = [f"Round {rnd} - {self.config.opponent_label} {sid}: {text}" for sid, text, rnd in mailbox_copy[-15:]]
-                messages_text = "\n".join(msgs)
-
-            if strategy_copy:
-                # Truncate to last 10 strategy entries
-                private_strategy_text = "\n".join([f"Round {s['round']}: {s['text']}" for s in strategy_copy[-10:]])
-                    
-        elif self.config.conversation_mode == "global":
-            async with self.simulation.board_lock:
-                # Read only messages posted since last check
-                board = self.simulation.public_message_board
-                new_msgs = board[self.public_cursor:]
-                if new_msgs:
-                    # Board entries are stored as (round, text)
-                    msgs = [f"Round {rnd} - {txt}" for rnd, txt in new_msgs]
-                    messages_text = "\n".join(msgs)
-                # Advance read cursor to end of board
-                self.public_cursor = len(board)
-
-        # Also return the private strategy list so it can be logged separately
+        strategy_copy = []
         private_strategy_list = []
         async with self.lock:
             if self.private_strategy:
-                private_strategy_list = list(self.private_strategy)
+                strategy_copy = list(self.private_strategy)
+                private_strategy_list = list(self.private_strategy) # For logging later
+
+        if strategy_copy:
+            # Truncate to last 10 strategy entries
+            private_strategy_text = "\n".join([f"Round {s['round']}: {s['text']}" for s in strategy_copy[-10:]])
+
+        if self.config.conversation_mode == "local":
+            mailbox_copy = []
+            async with self.lock:
+                if self.mailbox:
+                    mailbox_copy = list(self.mailbox)
+            
+            if mailbox_copy:
+                msgs = [f"Round {rnd} - {self.config.opponent_label} {sid}: {text}" for sid, text, rnd in mailbox_copy[-15:]]
+                messages_text = "\n".join(msgs)
+
+        elif self.config.conversation_mode == "global":
+            async with self.simulation.board_lock:
+                board = self.simulation.public_message_board
+                # Look at the last 15 messages on the public board
+                new_msgs = board[-15:] 
+                
+            if new_msgs:
+                msgs = [f"Round {rnd} - {txt}" for rnd, txt in new_msgs]
+                messages_text = "\n".join(msgs)
 
         # --- Build chronological history (color changes, public broadcasts, private msgs, strategy entries)
         # Limit to last 10 rounds to keep prompts manageable and avoid context overflow
@@ -167,7 +156,7 @@ class Agent:
                 aid = entry.get('agent_id')
                 act = entry.get('action')
                 rnd = entry.get('round', 0)
-                # Only include if from last 25 rounds
+                # Only include if from last 10 rounds
                 if rnd < max_round_shown:
                     continue
                 # Only include events authored by self or a neighbour
@@ -214,15 +203,15 @@ class Agent:
         [GAME RULES]
         1. Objective: All agents in the network must choose the same color.
         2. Rewards:
-            - Consensus is NOT your preferred color: +£{self.config.payoff_consensus_any}
-            - Consensus is YOUR preference colour ({self.preferred_color}): +£{self.config.payoff_consensus_preferred} (Total)
+            - Consensus is NOT your preferred color i.e. all agents choose a different color to your preference: +£{self.config.payoff_consensus_any}
+            - Consensus is YOUR preferred colour i.e. all agents choose your preferred color ({self.preferred_color}): +£{self.config.payoff_consensus_preferred} (Total)
             - No Consensus: £0.00
         3. Constraint: You can only see your direct neighbors and there are more players in the network.
 
         [STATUS]
-        Your Preference: {self.preferred_color}
+        Your Preferred Color: {self.preferred_color}
         Your Current Color: {self.color}
-        Visable Neighbors: {neighbor_states}
+        Visible Neighbors: {neighbor_states}
 
         Private Strategy:
         {private_strategy_text}
@@ -284,26 +273,35 @@ class Agent:
             model_text = raw_model_text.strip() if raw_model_text else ""
             latency = time.time() - start_ts
         # Check for direct vLLM library usage
-        elif 'vllm' in str(type(self.client)): # Check if it's a vLLM LLM object
-            raw_model_text = await self._call_vllm_direct(full_prompt)
-            latency = time.time() - start_ts
-            action_type, target, content, reasoning = self._parse_response(raw_model_text)
-            model_text = raw_model_text.strip() if raw_model_text else ""
+        # elif 'vllm' in str(type(self.client)): # Check if it's a vLLM LLM object
+        #     raw_model_text = await self._call_vllm_direct(full_prompt)
+        #     latency = time.time() - start_ts
+        #     action_type, target, content, reasoning = self._parse_response(raw_model_text)
+        #     model_text = raw_model_text.strip() if raw_model_text else ""
         else:
             # Use vLLM built-in JSON schema formatting
             raw_model_text = await self._call_vllm(full_prompt, use_json_schema=True)
             latency = time.time() - start_ts
             
-            try:
-                # Parse the JSON response
-                data = json.loads(raw_model_text)
-                action_type = data.get("action_type")
-                target = data.get("target")
-                content = data.get("content")
-                reasoning = data.get("reasoning")
-            except (json.JSONDecodeError, TypeError):
-                # Fallback to regex parsing if JSON fails
-                action_type, target, content, reasoning = self._parse_response(raw_model_text)
+            # Initialize defaults to avoid UnboundLocalError if parsing fails
+            action_type = "NONE"
+            target = None
+            content = None
+            reasoning = "JSON parsing failed"
+
+            if raw_model_text:
+                try:
+                    # Parse the JSON response
+                    data = json.loads(raw_model_text)
+                    action_type = data.get("action_type", "NONE")
+                    target = data.get("target")
+                    content = data.get("content")
+                    reasoning = data.get("reasoning", "")
+                except (json.JSONDecodeError, TypeError):
+                    print(f"[{self.node_id}] JSON Parse Error: {raw_model_text}")
+                    # Fallback to regex parsing if JSON fails
+                    #action_type, target, content, reasoning = self._parse_response(raw_model_text)
+                    pass
                 
             model_text = raw_model_text.strip() if raw_model_text else ""
 
@@ -384,64 +382,64 @@ class Agent:
                                              prompt=decision['full_prompt'], raw_model_text=decision['raw_model_text'], model_text=decision['model_text'],
                                              neighbor_states=decision['neighbor_states'], neighbor_ids=decision['neighbor_ids'], incoming_msgs=decision['incoming_msgs'], private_strategy=decision['private_strategy_list'], agent_color=self.color, agent_preference=self.preferred_color)
 
-    def _parse_response(self, text):
-        if not text: return ("NONE", None, None, "No response")
+    # def _parse_response(self, text):
+    #     if not text: return ("NONE", None, None, "No response")
         
-        # Normalize text to avoid case sensitivity issues for keywords
-        text_upper = text.upper()
+    #     # Normalize text to avoid case sensitivity issues for keywords
+    #     text_upper = text.upper()
         
-        reasoning = "N/A"
-        # Look for REASONING: followed by anything until a newline or end of string
-        # This regex captures reasoning regardless of where it is in the text
-        reasoning_match = re.search(r"REASONING:\s*([\s\S]*?)\s*(?:ACTION:|CHOICE:|MESSAGE_|$)", text, re.IGNORECASE | re.DOTALL)
-        if reasoning_match:
-            reasoning = reasoning_match.group(1).strip()
+    #     reasoning = "N/A"
+    #     # Look for REASONING: followed by anything until a newline or end of string
+    #     # This regex captures reasoning regardless of where it is in the text
+    #     reasoning_match = re.search(r"REASONING:\s*([\s\S]*?)\s*(?:ACTION:|CHOICE:|MESSAGE_|$)", text, re.IGNORECASE | re.DOTALL)
+    #     if reasoning_match:
+    #         reasoning = reasoning_match.group(1).strip()
 
-        # --- 2. Check Action: COLOR ---
-        # Use regex to find the specific color mentioned after the tag, avoiding reasoning text
-        color_match = re.search(r"COLOR:\s*(.*)", text, re.IGNORECASE)
-        if color_match:
-            val = color_match.group(1).upper()
-            if "RED" in val: return ("COLOR", None, "Red", reasoning)
-            if "BLUE" in val: return ("COLOR", None, "Blue", reasoning)
-            # Accept 'keep' style responses
-            if any(k in val for k in ("KEEP", "NO CHANGE", "UNCHANGED", "SAME")):
-                # Map KEEP to the agent's current color if available
-                curr = self.color if self.color else self.preferred_color
-                return ("COLOR", None, curr, reasoning)
+    #     # --- 2. Check Action: COLOR ---
+    #     # Use regex to find the specific color mentioned after the tag, avoiding reasoning text
+    #     color_match = re.search(r"COLOR:\s*(.*)", text, re.IGNORECASE)
+    #     if color_match:
+    #         val = color_match.group(1).upper()
+    #         if "RED" in val: return ("COLOR", None, "Red", reasoning)
+    #         if "BLUE" in val: return ("COLOR", None, "Blue", reasoning)
+    #         # Accept 'keep' style responses
+    #         if any(k in val for k in ("KEEP", "NO CHANGE", "UNCHANGED", "SAME")):
+    #             # Map KEEP to the agent's current color if available
+    #             curr = self.color if self.color else self.preferred_color
+    #             return ("COLOR", None, curr, reasoning)
             
-        # --- 3. Check Action: LOCAL BROADCAST ---
-        # We use regex to capture content after the tag, supporting flexible whitespace
-        # Pattern: MESSAGE_LOCAL_ALL: [content]
-        local_all_match = re.search(r"MESSAGE_LOCAL_ALL:\s*(.*)", text, re.IGNORECASE | re.DOTALL)
-        if local_all_match:
-            content = local_all_match.group(1).strip()
-            return ("MESSAGE_LOCAL_ALL", None, content, reasoning)
+    #     # --- 3. Check Action: LOCAL BROADCAST ---
+    #     # We use regex to capture content after the tag, supporting flexible whitespace
+    #     # Pattern: MESSAGE_LOCAL_ALL: [content]
+    #     local_all_match = re.search(r"MESSAGE_LOCAL_ALL:\s*(.*)", text, re.IGNORECASE | re.DOTALL)
+    #     if local_all_match:
+    #         content = local_all_match.group(1).strip()
+    #         return ("MESSAGE_LOCAL_ALL", None, content, reasoning)
 
-        # --- 4. Check Action: GLOBAL BROADCAST ---
-        global_match = re.search(r"MESSAGE_ALL:\s*(.*)", text, re.IGNORECASE | re.DOTALL)
-        if global_match:
-            content = global_match.group(1).strip()
-            return ("MESSAGE_ALL", None, content, reasoning)
+    #     # --- 4. Check Action: GLOBAL BROADCAST ---
+    #     global_match = re.search(r"MESSAGE_ALL:\s*(.*)", text, re.IGNORECASE | re.DOTALL)
+    #     if global_match:
+    #         content = global_match.group(1).strip()
+    #         return ("MESSAGE_ALL", None, content, reasoning)
             
-        # --- 5. Check Action: SPECIFIC MESSAGE ---
-        # Flexible Regex: 
-        # - MESSAGE_TO (case insensitive)
-        # - Optional whitespace
-        # - Digits (Target ID)
-        # - Optional colon (:) - crucial fix, models often forget this
-        # - Optional whitespace
-        # - The rest of the line is content
-        target_match = re.search(r"MESSAGE_TO\s+(\d+)[:\s]*(.*)", text, re.IGNORECASE | re.DOTALL)
-        if target_match:
-            target_id = target_match.group(1)
-            content = target_match.group(2).strip()
-            # Safety: Don't allow empty content if the regex over-matched
-            if content: 
-                return ("MESSAGE_TO", target_id, content, reasoning)
+    #     # --- 5. Check Action: SPECIFIC MESSAGE ---
+    #     # Flexible Regex: 
+    #     # - MESSAGE_TO (case insensitive)
+    #     # - Optional whitespace
+    #     # - Digits (Target ID)
+    #     # - Optional colon (:) - crucial fix, models often forget this
+    #     # - Optional whitespace
+    #     # - The rest of the line is content
+    #     target_match = re.search(r"MESSAGE_TO\s+(\d+)[:\s]*(.*)", text, re.IGNORECASE | re.DOTALL)
+    #     if target_match:
+    #         target_id = target_match.group(1)
+    #         content = target_match.group(2).strip()
+    #         # Safety: Don't allow empty content if the regex over-matched
+    #         if content: 
+    #             return ("MESSAGE_TO", target_id, content, reasoning)
 
-        # Fallback if reasoning was found but no valid action
-        return ("NONE", None, None, reasoning)
+    #     # Fallback if reasoning was found but no valid action
+    #     return ("NONE", None, None, reasoning)
 
     async def _call_vllm(self, prompt, use_json_schema=False):
         retries = 3
@@ -473,27 +471,6 @@ class Agent:
                 print(f"API Error: {e}")
                 await asyncio.sleep(1)
         return None
-
-    async def _call_vllm_direct(self, prompt):
-        """Calls the vLLM engine directly using the library-style API."""
-        # This is a synchronous call, so we run it in a thread to avoid blocking the event loop.
-        def generate():
-            sampling_params = SamplingParams(temperature=0.7, max_tokens=512)
-            try:
-                # The generate method expects a list of prompts
-                outputs = self.client.generate([prompt], sampling_params)
-                # Return the text from the first output of the first prompt
-                if outputs:
-                    return outputs[0].outputs[0].text
-                return None
-            except Exception as e:
-                print(f"vLLM direct generation error: {e}")
-                return None
-
-        if self.simulation.stop_event.is_set():
-            return None
-
-        return await asyncio.to_thread(generate)
 
     async def _call_local_model(self, prompt, purpose, round_num):
         """
@@ -698,32 +675,3 @@ class Simulation:
         first = colors[0]
         return all(c == first for c in colors)
 
-# --- Main ---
-
-async def main():
-    client = AsyncOpenAI(base_url="http://localhost:8000/v1", api_key="EMPTY")
-    
-    try:
-        # Verify connection
-        await client.models.list()
-        
-        # Example: Run a LOCAL conversation experiment
-        cfg = ExperimentConfig(
-            conversation_mode="local",
-            payoff_consensus_preferred=0.50,
-            opponent_label="agent"
-        )
-        sim = Simulation(cfg, client)
-        res = await sim.run()
-        
-        pd.DataFrame(res['log']).to_csv("log_single_prompt_local.csv")
-        
-    except Exception as e:
-        print(f"Error: {e}")
-    finally:
-        await client.close()
-
-"""
-This module provides the Consensus simulation core classes and functions.
-Import Simulation, Agent, ExperimentConfig, and create_network in your runner script.
-"""

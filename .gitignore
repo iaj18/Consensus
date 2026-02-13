@@ -85,3 +85,4 @@ Qwen2_5_32B_Instruct/README.md
 Qwen2_5_32B_Instruct/tokenizer_config.json
 Qwen2_5_32B_Instruct/tokenizer.json
 Qwen2_5_32B_Instruct/vocab.json
+Power Analysis.py
