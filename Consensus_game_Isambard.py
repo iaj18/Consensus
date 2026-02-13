@@ -160,18 +160,17 @@ class Agent:
                 if rnd < max_round_shown:
                     continue
                 # Only include events authored by self or a neighbour
+                
+
+               #broadcasts to all agents (not neighbours only)
+                if act == 'broadcast':
+                    chronology_lines.append(f"Round {rnd} - Broadcast by Agent {aid}: {entry.get('choice')}")
+                
                 if aid not in relevant_agent_ids:
                     continue
 
-                # Now decide whether the event should be visible to this agent
-                # - Color changes by neighbours/self are visible
-                # - Broadcasts by neighbours/self are visible (they involve everyone)
-                # - Local-all messages from a neighbour are visible (they target the neighbour set)
-                # - Direct messages (action like "msg_to_<id>") are visible only if the target is this agent or the sender is this agent
                 if act == 'set_color':
                     chronology_lines.append(f"Round {rnd} - Agent {aid} set color: {entry.get('agent_color')}")
-                elif act == 'broadcast':
-                    chronology_lines.append(f"Round {rnd} - Broadcast by Agent {aid}: {entry.get('choice')}")
                 elif act == 'msg_local_all':
                     # msg_local_all from a neighbour targets that neighbour's neighbours — include it
                     chronology_lines.append(f"Round {rnd} - Agent {aid} MESSAGE_LOCAL_ALL: {entry.get('choice')}")
