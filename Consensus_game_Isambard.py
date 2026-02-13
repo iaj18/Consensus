@@ -272,12 +272,7 @@ class Agent:
             # keep a cleaned/trimmed version as the filtered model_text
             model_text = raw_model_text.strip() if raw_model_text else ""
             latency = time.time() - start_ts
-        # Check for direct vLLM library usage
-        # elif 'vllm' in str(type(self.client)): # Check if it's a vLLM LLM object
-        #     raw_model_text = await self._call_vllm_direct(full_prompt)
-        #     latency = time.time() - start_ts
-        #     action_type, target, content, reasoning = self._parse_response(raw_model_text)
-        #     model_text = raw_model_text.strip() if raw_model_text else ""
+
         else:
             # Use vLLM built-in JSON schema formatting
             raw_model_text = await self._call_vllm(full_prompt, use_json_schema=True)
@@ -382,64 +377,7 @@ class Agent:
                                              prompt=decision['full_prompt'], raw_model_text=decision['raw_model_text'], model_text=decision['model_text'],
                                              neighbor_states=decision['neighbor_states'], neighbor_ids=decision['neighbor_ids'], incoming_msgs=decision['incoming_msgs'], private_strategy=decision['private_strategy_list'], agent_color=self.color, agent_preference=self.preferred_color)
 
-    # def _parse_response(self, text):
-    #     if not text: return ("NONE", None, None, "No response")
-        
-    #     # Normalize text to avoid case sensitivity issues for keywords
-    #     text_upper = text.upper()
-        
-    #     reasoning = "N/A"
-    #     # Look for REASONING: followed by anything until a newline or end of string
-    #     # This regex captures reasoning regardless of where it is in the text
-    #     reasoning_match = re.search(r"REASONING:\s*([\s\S]*?)\s*(?:ACTION:|CHOICE:|MESSAGE_|$)", text, re.IGNORECASE | re.DOTALL)
-    #     if reasoning_match:
-    #         reasoning = reasoning_match.group(1).strip()
-
-    #     # --- 2. Check Action: COLOR ---
-    #     # Use regex to find the specific color mentioned after the tag, avoiding reasoning text
-    #     color_match = re.search(r"COLOR:\s*(.*)", text, re.IGNORECASE)
-    #     if color_match:
-    #         val = color_match.group(1).upper()
-    #         if "RED" in val: return ("COLOR", None, "Red", reasoning)
-    #         if "BLUE" in val: return ("COLOR", None, "Blue", reasoning)
-    #         # Accept 'keep' style responses
-    #         if any(k in val for k in ("KEEP", "NO CHANGE", "UNCHANGED", "SAME")):
-    #             # Map KEEP to the agent's current color if available
-    #             curr = self.color if self.color else self.preferred_color
-    #             return ("COLOR", None, curr, reasoning)
-            
-    #     # --- 3. Check Action: LOCAL BROADCAST ---
-    #     # We use regex to capture content after the tag, supporting flexible whitespace
-    #     # Pattern: MESSAGE_LOCAL_ALL: [content]
-    #     local_all_match = re.search(r"MESSAGE_LOCAL_ALL:\s*(.*)", text, re.IGNORECASE | re.DOTALL)
-    #     if local_all_match:
-    #         content = local_all_match.group(1).strip()
-    #         return ("MESSAGE_LOCAL_ALL", None, content, reasoning)
-
-    #     # --- 4. Check Action: GLOBAL BROADCAST ---
-    #     global_match = re.search(r"MESSAGE_ALL:\s*(.*)", text, re.IGNORECASE | re.DOTALL)
-    #     if global_match:
-    #         content = global_match.group(1).strip()
-    #         return ("MESSAGE_ALL", None, content, reasoning)
-            
-    #     # --- 5. Check Action: SPECIFIC MESSAGE ---
-    #     # Flexible Regex: 
-    #     # - MESSAGE_TO (case insensitive)
-    #     # - Optional whitespace
-    #     # - Digits (Target ID)
-    #     # - Optional colon (:) - crucial fix, models often forget this
-    #     # - Optional whitespace
-    #     # - The rest of the line is content
-    #     target_match = re.search(r"MESSAGE_TO\s+(\d+)[:\s]*(.*)", text, re.IGNORECASE | re.DOTALL)
-    #     if target_match:
-    #         target_id = target_match.group(1)
-    #         content = target_match.group(2).strip()
-    #         # Safety: Don't allow empty content if the regex over-matched
-    #         if content: 
-    #             return ("MESSAGE_TO", target_id, content, reasoning)
-
-    #     # Fallback if reasoning was found but no valid action
-    #     return ("NONE", None, None, reasoning)
+  
 
     async def _call_vllm(self, prompt, use_json_schema=False):
         retries = 3
