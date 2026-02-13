@@ -293,8 +293,6 @@ class Agent:
                     reasoning = data.get("reasoning", "")
                 except (json.JSONDecodeError, TypeError):
                     print(f"[{self.node_id}] JSON Parse Error: {raw_model_text}")
-                    # Fallback to regex parsing if JSON fails
-                    #action_type, target, content, reasoning = self._parse_response(raw_model_text)
                     pass
                 
             model_text = raw_model_text.strip() if raw_model_text else ""
