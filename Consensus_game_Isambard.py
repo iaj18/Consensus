@@ -250,7 +250,7 @@ class Agent:
             [ACTION]
             Choose ONE option:
             1. Change/Keep Color: "COLOR: [Red/Blue]"
-            2. Broadcast to Everyone: "MESSAGE_ALL: [Text]"
+            2. Broadcast to Everyone in the network, not only your neighbours: "MESSAGE_ALL: [Text]"
 
             Format examples:
             REASONING: switching to blue.
