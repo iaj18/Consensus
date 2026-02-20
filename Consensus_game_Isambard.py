@@ -165,7 +165,7 @@ class Agent:
                #broadcasts to all agents (not neighbours only)
                 if act == 'broadcast':
                     chronology_lines.append(f"Round {rnd} - Broadcast by Agent {aid}: {entry.get('choice')}")
-                
+                    continue
                 if aid not in relevant_agent_ids:
                     continue
 
