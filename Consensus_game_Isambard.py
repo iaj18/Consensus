@@ -12,17 +12,11 @@ from typing import Optional
 from pydantic import BaseModel, Field
 from enum import Enum
 
-try:
-    from openai import AsyncOpenAI
-    from vllm import LLM, SamplingParams
-except ImportError:
-    # Define dummy classes if libraries are not installed, to allow type hinting
-    AsyncOpenAI = type('AsyncOpenAI', (object,), {})
-    LLM = type('LLM', (object,), {})
+from openai import AsyncOpenAI
+from vllm import LLM, SamplingParams
+
 
 COLORS = {"Red", "Blue"}
-
-# --- Data Models ---
 
 class ActionType(str, Enum):
     COLOR = "COLOR"
@@ -37,7 +31,6 @@ class AgentDecision(BaseModel):
     target: Optional[int] = Field(default=None, description="The target agent ID if sending a direct message.")
     content: str = Field(description="The content of the action. For COLOR, this must be 'Red' or 'Blue'. For messages, this is the message text.")
 
-# --- Configuration ---
 
 @dataclass
 class ExperimentConfig:
@@ -61,7 +54,7 @@ class ExperimentConfig:
         # This is to ensure the num_red_agents will be half of the num_agents specified by the user (and not the just devided by the 36 specified here)
         if self.num_red_agents is None:
             self.num_red_agents = self.num_agents // 2
-# --- Graph Setup ---
+
 
 def create_network(config: ExperimentConfig):
     G = None
@@ -159,13 +152,13 @@ class Agent:
                 # Only include if from last 10 rounds
                 if rnd < max_round_shown:
                     continue
-                # Only include events authored by self or a neighbour
-                
 
                #broadcasts to all agents (not neighbours only)
                 if act == 'broadcast':
                     chronology_lines.append(f"Round {rnd} - Broadcast by Agent {aid}: {entry.get('choice')}")
                     continue
+
+                # Only include events authored by self or a neighbour
                 if aid not in relevant_agent_ids:
                     continue
 
@@ -373,8 +366,6 @@ class Agent:
             await self.simulation.log_action(round_num, self.node_id, "no_action", None, reasoning, str(decision['neighbor_states']), decision['latency'],
                                              prompt=decision['full_prompt'], raw_model_text=decision['raw_model_text'], model_text=decision['model_text'],
                                              neighbor_states=decision['neighbor_states'], neighbor_ids=decision['neighbor_ids'], incoming_msgs=decision['incoming_msgs'], private_strategy=decision['private_strategy_list'], agent_color=self.color, agent_preference=self.preferred_color)
-
-  
 
     async def _call_vllm(self, prompt, use_json_schema=False):
         retries = 3
