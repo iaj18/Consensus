@@ -58,7 +58,7 @@ class ExperimentConfig:
 
 def create_network(config: ExperimentConfig):
     G = None
-    if config.graph_type == "erdos-renyi":s
+    if config.graph_type == "erdos-renyi":
         G = nx.erdos_renyi_graph(config.num_agents, config.network_density)
     elif config.graph_type == "preferential-attachment":
         m = 2 if config.num_agents > 2 else 1
