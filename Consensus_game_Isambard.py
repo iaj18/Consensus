@@ -58,11 +58,19 @@ class ExperimentConfig:
 
 def create_network(config: ExperimentConfig):
     G = None
-    if config.graph_type == "erdos-renyi":
+    if config.graph_type == "erdos-renyi":s
         G = nx.erdos_renyi_graph(config.num_agents, config.network_density)
     elif config.graph_type == "preferential-attachment":
         m = 2 if config.num_agents > 2 else 1
         G = nx.barabasi_albert_graph(config.num_agents, m)
+    elif config.graph_type == "watts_strogatz":
+        G = nx.watts_strogatz_graph(config.num_agents, k=4, p=0.5)
+    elif config.graph_type == "connected_caveman":
+        # Create 9 cliques of equal size 4 and connect them in a ring
+        clique_size = config.num_agents // 9
+        G = nx.connected_caveman_graph(9, clique_size)
+    else:
+        raise ValueError(f"Unknown graph type: {config.graph_type}")
     
     if not nx.is_connected(G):
         components = sorted(nx.connected_components(G), key=len, reverse=True)
