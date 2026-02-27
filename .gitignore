@@ -7,7 +7,7 @@ log_rounds*.jsonl
 !*b5ck*.jsonl
 
 test*.py
-
+code_tunnel*.out
 *.pyc
 
 *DeepseekR1_model
@@ -17,6 +17,8 @@ test*.py
 *gpt_oss_20b
 *Chocolatine
 *Mistral_Large_Instruct_2407
+*phi_4_unsloth_bnb_4bit
+*Meta_Llama_3_8B
 
 *download_model.py
 
@@ -85,3 +87,4 @@ Qwen2_5_32B_Instruct/README.md
 Qwen2_5_32B_Instruct/tokenizer_config.json
 Qwen2_5_32B_Instruct/tokenizer.json
 Qwen2_5_32B_Instruct/vocab.json
+chatml_template.jinja
