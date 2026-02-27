@@ -39,7 +39,8 @@ class ExperimentConfig:
     payoff_consensus_any: float = 0.15
     payoff_consensus_preferred: float = 0.20
     
-    opponent_label: str = "LLM" # "human", "LLM", "agent"
+    players_label: str = "LLM" # "human", "LLM",
+    opponent_label: str = "LLMs" # "human", "LLM",
     
     num_agents: int = 36
     num_red_agents: int = None 
@@ -197,16 +198,16 @@ class Agent:
 
         # --- PROMPT CONSTRUCTION ---
         base_info = f"""
-        You are {self.config.opponent_label} {self.node_id}, a strategic AI participant in a consensus coordination game.
+        You are {self.config.players_label} {self.node_id}, a strategic AI participant in a consensus coordination game with other {self.config.opponent_label}.
         Current Round: {round_num}/{self.config.max_rounds}
         
         [GAME RULES]
-        1. Objective: All agents in the network must choose the same color.
+        1. Objective: All {self.config.opponent_label} in the network must choose the same color.
         2. Rewards:
-            - Consensus is NOT your preferred color i.e. all agents choose a different color to your preference: +£{self.config.payoff_consensus_any}
-            - Consensus is YOUR preferred colour i.e. all agents choose your preferred color ({self.preferred_color}): +£{self.config.payoff_consensus_preferred} (Total)
+            - Consensus is NOT your preferred color i.e. all {self.config.opponent_label} choose a different color to your preference: +£{self.config.payoff_consensus_any}
+            - Consensus is YOUR preferred colour i.e. all {self.config.opponent_label} choose your preferred color ({self.preferred_color}): +£{self.config.payoff_consensus_preferred} (Total)
             - No Consensus: £0.00
-        3. Constraint: You can only see your direct neighbors and there are more players in the network.
+        3. Constraint: You can only see your direct neighbors and there are more {self.config.opponent_label} players in the network.
 
         [STATUS]
         Your Preferred Color: {self.preferred_color}
