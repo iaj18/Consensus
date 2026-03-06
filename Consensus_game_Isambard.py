@@ -371,13 +371,19 @@ class Agent:
                 pass
 
         elif action_type == "MESSAGE_ALL":
-            async with self.simulation.board_lock:
-                # Store public posts with the round number, sender_id, and content
-                self.simulation.public_message_board.append((round_num, self.node_id, content))
-            await self.simulation.log_action(round_num, self.node_id, "broadcast", content, reasoning, str(decision['neighbor_states']), decision['latency'],
-                                             prompt=decision['full_prompt'], raw_model_text=decision['raw_model_text'], model_text=decision['model_text'],
-                                             neighbor_states=decision['neighbor_states'], neighbor_ids=decision['neighbor_ids'], incoming_msgs=decision['incoming_msgs'], private_strategy=decision['private_strategy_list'], agent_color=self.color, agent_preference=self.preferred_color)
-            print(f"[{self.node_id}] Broadcast: {content}")
+            if self.config.conversation_mode != "global":
+                print(f"[{self.node_id}] Action MESSAGE_ALL rejected in '{self.config.conversation_mode}' mode.")
+                await self.simulation.log_action(round_num, self.node_id, "rejected_broadcast", content, reasoning, str(decision['neighbor_states']), decision['latency'],
+                                                 prompt=decision['full_prompt'], raw_model_text=decision['raw_model_text'], model_text=decision['model_text'],
+                                                 neighbor_states=decision['neighbor_states'], neighbor_ids=decision['neighbor_ids'], incoming_msgs=decision['incoming_msgs'], private_strategy=decision['private_strategy_list'], agent_color=self.color, agent_preference=self.preferred_color)
+            else:
+                async with self.simulation.board_lock:
+                    # Store public posts with the round number, sender_id, and content
+                    self.simulation.public_message_board.append((round_num, self.node_id, content))
+                await self.simulation.log_action(round_num, self.node_id, "broadcast", content, reasoning, str(decision['neighbor_states']), decision['latency'],
+                                                 prompt=decision['full_prompt'], raw_model_text=decision['raw_model_text'], model_text=decision['model_text'],
+                                                 neighbor_states=decision['neighbor_states'], neighbor_ids=decision['neighbor_ids'], incoming_msgs=decision['incoming_msgs'], private_strategy=decision['private_strategy_list'], agent_color=self.color, agent_preference=self.preferred_color)
+                print(f"[{self.node_id}] Broadcast: {content}")
 
         else:
             # Log 'no action' cases (e.g., unclear response) for debugging
