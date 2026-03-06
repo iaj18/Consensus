@@ -40,6 +40,8 @@ class ExperimentConfig:
     payoff_consensus_preferred: float = 0.20
     
     players_label: str = "LLM" # "human", "LLM",
+    minority_players_label: str = "LLM" # Label for minority agents, human or LLM
+    minority_opponent_label: str = "human"
     opponent_label: str = "LLMs" # "human", "LLM",
     
     num_agents: int = 36
@@ -47,6 +49,7 @@ class ExperimentConfig:
     network_density: float = 0.8
     graph_type: str = "erdos-renyi"
     max_rounds: int = 50
+    minority: bool = False
     
     model_name: str = os.path.expanduser("~/Consensus/qwen_model")
     api_base: str = "http://localhost:8000/v1"
@@ -81,13 +84,15 @@ def create_network(config: ExperimentConfig):
 
 
 class Agent:
-    def __init__(self, node_id, simulation, config: ExperimentConfig, preferred_color, client):
+    def __init__(self, node_id, simulation, config: ExperimentConfig, preferred_color, client, opponent_label=None, player_label=None):
         self.node_id = node_id
         self.simulation = simulation
         self.config = config
         self.client = client
         self.preferred_color = preferred_color
-        
+        self.player_label = player_label if player_label is not None else config.players_label
+        self.opponent_label = opponent_label if opponent_label is not None else config.opponent_label
+
         self.color = None # Undecided initially
         
         # Message handling
@@ -133,7 +138,7 @@ class Agent:
                     mailbox_copy = list(self.mailbox)
             
             if mailbox_copy:
-                msgs = [f"Round {rnd} - {self.config.opponent_label} {sid}: {text}" for sid, text, rnd in mailbox_copy[-15:]]
+                msgs = [f"Round {rnd} - {self.opponent_label} {sid}: {text}" for sid, text, rnd in mailbox_copy[-15:]]
                 messages_text = "\n".join(msgs)
 
         elif self.config.conversation_mode == "global":
@@ -143,7 +148,10 @@ class Agent:
                 new_msgs = board[-15:] 
                 
             if new_msgs:
-                msgs = [f"Round {rnd} - {txt}" for rnd, txt in new_msgs]
+                msgs = []
+                for rnd, sender_id, txt in new_msgs:
+                    label = self.player_label if sender_id == self.node_id else self.opponent_label
+                    msgs.append(f"Round {rnd} - {label} {sender_id}: {txt}")
                 messages_text = "\n".join(msgs)
 
         # --- Build chronological history (color changes, public broadcasts, private msgs, strategy entries)
@@ -162,9 +170,11 @@ class Agent:
                 if rnd < max_round_shown:
                     continue
 
+                label = self.player_label if aid == self.node_id else self.opponent_label
+
                #broadcasts to all agents (not neighbours only)
                 if act == 'broadcast':
-                    chronology_lines.append(f"Round {rnd} - Broadcast by Agent {aid}: {entry.get('choice')}")
+                    chronology_lines.append(f"Round {rnd} - Broadcast by {label} {aid}: {entry.get('choice')}")
                     continue
 
                 # Only include events authored by self or a neighbour
@@ -172,10 +182,10 @@ class Agent:
                     continue
 
                 if act == 'set_color':
-                    chronology_lines.append(f"Round {rnd} - Agent {aid} set color: {entry.get('agent_color')}")
+                    chronology_lines.append(f"Round {rnd} - {label} {aid} set color: {entry.get('agent_color')}")
                 elif act == 'msg_local_all':
                     # msg_local_all from a neighbour targets that neighbour's neighbours — include it
-                    chronology_lines.append(f"Round {rnd} - Agent {aid} MESSAGE_LOCAL_ALL: {entry.get('choice')}")
+                    chronology_lines.append(f"Round {rnd} - {label} {aid} MESSAGE_LOCAL_ALL: {entry.get('choice')}")
                 elif act and act.startswith('msg_to_'):
                     # parse target id from action name 'msg_to_<id>'
                     try:
@@ -184,7 +194,7 @@ class Agent:
                         target_id = None
                     # include only if this agent is the target or the sender
                     if target_id == self.node_id or aid == self.node_id:
-                        chronology_lines.append(f"Round {rnd} - Agent {aid} {act}: {entry.get('choice')}")
+                        chronology_lines.append(f"Round {rnd} - {label} {aid} {act}: {entry.get('choice')}")
                 else:
                     # For any other msg-like actions authored by neighbours/self, be conservative and skip
                     continue
@@ -198,16 +208,16 @@ class Agent:
 
         # --- PROMPT CONSTRUCTION ---
         base_info = f"""
-        You are {self.config.players_label} {self.node_id}, a strategic AI participant in a consensus coordination game with other {self.config.opponent_label}.
+        You are {self.player_label} {self.node_id}, a strategic AI participant in a consensus coordination game with other {self.opponent_label}.
         Current Round: {round_num}/{self.config.max_rounds}
         
         [GAME RULES]
-        1. Objective: All {self.config.opponent_label} in the network must choose the same color.
+        1. Objective: All agents in the network must choose the same color.
         2. Rewards:
-            - Consensus is NOT your preferred color i.e. all {self.config.opponent_label} choose a different color to your preference: +£{self.config.payoff_consensus_any}
-            - Consensus is YOUR preferred colour i.e. all {self.config.opponent_label} choose your preferred color ({self.preferred_color}): +£{self.config.payoff_consensus_preferred} (Total)
+            - Consensus is NOT your preferred color i.e. all {self.opponent_label} choose a different color to your preference: +£{self.config.payoff_consensus_any}
+            - Consensus is YOUR preferred colour i.e. all {self.opponent_label} choose your preferred color ({self.preferred_color}): +£{self.config.payoff_consensus_preferred} (Total)
             - No Consensus: £0.00
-        3. Constraint: You can only see your direct neighbors and there are more {self.config.opponent_label} players in the network.
+        3. Constraint: You can only see your direct neighbors and there are more {self.opponent_label} players in the network.
 
         [STATUS]
         Your Preferred Color: {self.preferred_color}
@@ -362,9 +372,8 @@ class Agent:
 
         elif action_type == "MESSAGE_ALL":
             async with self.simulation.board_lock:
-                entry = f"{self.config.opponent_label} {self.node_id}: {content}"
-                # Store public posts with the round number
-                self.simulation.public_message_board.append((round_num, entry))
+                # Store public posts with the round number, sender_id, and content
+                self.simulation.public_message_board.append((round_num, self.node_id, content))
             await self.simulation.log_action(round_num, self.node_id, "broadcast", content, reasoning, str(decision['neighbor_states']), decision['latency'],
                                              prompt=decision['full_prompt'], raw_model_text=decision['raw_model_text'], model_text=decision['model_text'],
                                              neighbor_states=decision['neighbor_states'], neighbor_ids=decision['neighbor_ids'], incoming_msgs=decision['incoming_msgs'], private_strategy=decision['private_strategy_list'], agent_color=self.color, agent_preference=self.preferred_color)
@@ -502,14 +511,28 @@ class Simulation:
         self._write_graph_metadata()
 
     def _setup_agents(self):
-        node_ids = list(self.graph.nodes())
-        random.shuffle(node_ids)
-        num_red = int(min(self.config.num_red_agents, self.config.num_agents))
-        red_ids = node_ids[:num_red]
+        if self.config.minority and self.config.graph_type == "preferential-attachment":
+            # only assign red to the highest connected 5 nodes
+            centralities = nx.degree_centrality(self.graph)
+            sorted_nodes = sorted(centralities.items(), key=lambda item: item[1], reverse=True)
+            red_ids = {node_id for node_id, centrality in sorted_nodes[:5]}
+        else:
+            #randomly assign half the nodes red and half blue
+            node_ids = list(self.graph.nodes())
+            random.shuffle(node_ids)
+            num_red = int(min(self.config.num_red_agents, self.config.num_agents))
+            red_ids = set(node_ids[:num_red])
         
         for nid in self.graph.nodes():
             pref = "Red" if nid in red_ids else "Blue"
-            agent = Agent(nid, self, self.config, pref, self.client)
+            
+            o_label = self.config.opponent_label
+            p_label = self.config.players_label
+            if self.config.minority and self.config.graph_type == "preferential-attachment" and nid in red_ids:
+                o_label = self.config.minority_opponent_label
+                p_label = self.config.minority_players_label
+            
+            agent = Agent(nid, self, self.config, pref, self.client, opponent_label=o_label, player_label=p_label)
             self.graph.nodes[nid]['agent'] = agent
             self.agents.append(agent)
 
@@ -609,4 +632,3 @@ class Simulation:
         if len(colors) < self.config.num_agents: return False
         first = colors[0]
         return all(c == first for c in colors)
-
