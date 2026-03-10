@@ -9,27 +9,12 @@ import os
 from openai import AsyncOpenAI 
 import json
 from typing import Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter
 from enum import Enum
-
+from typing import Optional, Literal, Union, Annotated, List
 from openai import AsyncOpenAI
 from vllm import LLM, SamplingParams
 
-
-COLORS = {"Red", "Blue"}
-
-class ActionType(str, Enum):
-    COLOR = "COLOR"
-    MESSAGE_TO = "MESSAGE_TO"
-    MESSAGE_LOCAL_ALL = "MESSAGE_LOCAL_ALL"
-    MESSAGE_ALL = "MESSAGE_ALL"
-    NONE = "NONE"
-
-class AgentDecision(BaseModel):
-    reasoning: str = Field(description="The reasoning behind the decision.")
-    action_type: ActionType = Field(description="The type of action to take.")
-    target: Optional[int] = Field(default=None, description="The target agent ID if sending a direct message.")
-    content: str = Field(description="The content of the action. For COLOR, this must be 'Red' or 'Blue'. For messages, this is the message text.")
 
 
 @dataclass
@@ -58,6 +43,49 @@ class ExperimentConfig:
         # This is to ensure the num_red_agents will be half of the num_agents specified by the user (and not the just devided by the 36 specified here)
         if self.num_red_agents is None:
             self.num_red_agents = self.num_agents // 2
+
+
+# These define exactly what the JSON should look like for each action type.
+
+class ColorAction(BaseModel):
+    action_type: Literal["COLOR"]
+    reasoning: str = Field(description="Strategic reasoning for changing or keeping color.")
+    content: Literal["Red", "Blue"] = Field(description="The color to set.")
+
+class MessageToAction(BaseModel):
+    action_type: Literal["MESSAGE_TO"]
+    reasoning: str = Field(description="Why you are messaging this specific neighbor.")
+    target: int = Field(description="The integer ID of the specific neighbor.")
+    content: str = Field(description="The message text.")
+
+class MessageLocalAllAction(BaseModel):
+    action_type: Literal["MESSAGE_LOCAL_ALL"]
+    reasoning: str = Field(description="Why you are messaging all neighbors.")
+    content: str = Field(description="The message text.")
+
+class MessageAllAction(BaseModel):
+    action_type: Literal["MESSAGE_ALL"]
+    reasoning: str = Field(description="Why you are broadcasting to the whole network.")
+    content: str = Field(description="The message text.")
+
+# --- 3. Mode-Specific Unions (The 'Strict' Schemas) ---
+
+# None Mode: Only COLOR allowed
+NoneModeDecision = ColorAction
+
+# Local Mode: COLOR, MESSAGE_TO, or MESSAGE_LOCAL_ALL
+LocalModeDecision = Annotated[
+    Union[ColorAction, MessageToAction, MessageLocalAllAction],
+    Field(discriminator="action_type")
+]
+
+# Global Mode: COLOR or MESSAGE_ALL
+GlobalModeDecision = Annotated[
+    Union[ColorAction, MessageAllAction],
+    Field(discriminator="action_type")
+]
+
+
 
 
 def create_network(config: ExperimentConfig):
@@ -233,9 +261,6 @@ class Agent:
             instructions = """
             [ACTION]
             You must update your color.
-            Format:
-            REASONING: [One sentence]
-            COLOR: [Red/Blue]
             """
         elif self.config.conversation_mode == "local":
             instructions = f"""
@@ -247,15 +272,6 @@ class Agent:
 
             Valid Neighbors IDs: {neighbor_ids}
 
-            Format examples:
-            REASONING:
-            COLOR: 
-            OR
-            REASONING: 
-            MESSAGE_TO 5: 
-            OR
-            REASONING: 
-            MESSAGE_LOCAL_ALL: 
             """
         elif self.config.conversation_mode == "global":
             instructions = """
@@ -263,13 +279,6 @@ class Agent:
             Choose ONE option:
             1. Change/Keep Color: "COLOR: [Red/Blue]"
             2. Broadcast to Everyone in the network, not only your neighbours: "MESSAGE_ALL: [Text]"
-
-            Format examples:
-            REASONING: switching to blue.
-            COLOR: Blue
-            OR
-            REASONING: announcing plan.
-            MESSAGE_ALL: Everyone go Red now!
             """
 
         # Include chronological history (color changes, messages, private strategies)
@@ -286,28 +295,32 @@ class Agent:
 
         else:
             # Use vLLM built-in JSON schema formatting
-            raw_model_text = await self._call_vllm(full_prompt, use_json_schema=True)
+            decision_obj = await self._call_vllm(full_prompt, neighbor_ids,use_json_schema=True)
             latency = time.time() - start_ts
             
-            # Initialize defaults to avoid UnboundLocalError if parsing fails
+            # Initialize defaults
             action_type = "NONE"
             target = None
             content = None
             reasoning = "JSON parsing failed"
+            raw_model_text = ""
+            model_text = ""
 
-            if raw_model_text:
-                try:
-                    # Parse the JSON response
-                    data = json.loads(raw_model_text)
-                    action_type = data.get("action_type", "NONE")
-                    target = data.get("target")
-                    content = data.get("content")
-                    reasoning = data.get("reasoning", "")
-                except (json.JSONDecodeError, TypeError):
-                    print(f"[{self.node_id}] JSON Parse Error: {raw_model_text}")
-                    pass
+            if decision_obj:
+                # Extract directly from the Pydantic object
+                action_type = decision_obj.action_type
+                content = decision_obj.content
+                reasoning = decision_obj.reasoning
                 
-            model_text = raw_model_text.strip() if raw_model_text else ""
+                # 'target' only exists on MessageToAction
+                if hasattr(decision_obj, 'target'):
+                    target = decision_obj.target
+
+                # Create string representations for your logging system
+                raw_model_text = decision_obj.model_dump_json()
+                model_text = raw_model_text
+            else:
+                print(f"[{self.node_id}] _call_vllm returned None.")
 
         return {
             'action_type': action_type,
@@ -391,36 +404,64 @@ class Agent:
                                              prompt=decision['full_prompt'], raw_model_text=decision['raw_model_text'], model_text=decision['model_text'],
                                              neighbor_states=decision['neighbor_states'], neighbor_ids=decision['neighbor_ids'], incoming_msgs=decision['incoming_msgs'], private_strategy=decision['private_strategy_list'], agent_color=self.color, agent_preference=self.preferred_color)
 
-    async def _call_vllm(self, prompt, use_json_schema=False):
+    async def _call_vllm(self, prompt, neighbor_ids,use_json_schema=False):
         retries = 3
         for _ in range(retries):
-            if self.simulation.stop_event.is_set(): return None
-            try:
+            if self.simulation.stop_event.is_set(): 
+                return None
+            """
+            Sends the prompt to vLLM and enforces mode-specific JSON schema.
+            Includes domain validation for target IDs.
+            """
+            # Select schema based on mode
+            mode_map = {
+                "none": NoneModeDecision,
+                "local": LocalModeDecision,
+                "global": GlobalModeDecision
+            }
+            schema_model = mode_map.get(self.config.conversation_mode, NoneModeDecision)
+            
+            # Use TypeAdapter to handle the Union/Annotated types for JSON schema generation
+            adapter = TypeAdapter(schema_model)
+
+            if use_json_schema:
                 kwargs = {
                     "model": self.config.model_name,
                     "messages": [
-                        {"role": "system", "content": "You are a game agent. Follow formatting strictly."},
+                        {"role": "system", "content": "You are a game agent. You must respond in valid JSON matching the schema exactly."},
                         {"role": "user", "content": prompt}
                     ],
                     "temperature": 0.7,
-                    "max_tokens": 512
-                }
-                
-                if use_json_schema:
-                    kwargs["response_format"] = {
+                    "max_tokens": 512,
+                    "response_format": {
                         "type": "json_schema",
                         "json_schema": {
                             "name": "agent_decision",
-                            "schema": AgentDecision.model_json_schema()
+                            "strict": True, # Enforces that the model follows the schema perfectly
+                            "schema": adapter.json_schema()
                         }
                     }
+                }
 
                 response = await self.client.chat.completions.create(**kwargs)
-                return response.choices[0].message.content
-            except Exception as e:
-                print(f"API Error: {e}")
-                await asyncio.sleep(1)
-        return None
+                raw_json_str = response.choices[0].message.content
+                try:
+                # Parse and validate the string into your Pydantic model
+                # This turns the string into an actual ColorAction, MessageAllAction, etc.
+                    decision = adapter.validate_json(raw_json_str)
+                    
+                    # check message_to goes to neighbor
+                    if decision.action_type == "MESSAGE_TO":
+                        if decision.target not in neighbor_ids:
+                            print(f"!!! Error: Agent tried to message ID {decision.target}, which is not in {neighbor_ids}")
+                            return None
+
+                    return decision # Return the Pydantic object, not the raw response
+
+                except Exception as e:
+                    print(f"JSON Parsing/Validation Error: {e}")
+                    print(f"Raw content received: {raw_json_str}")
+                return None
 
     async def _call_local_model(self, prompt, purpose, round_num):
         """

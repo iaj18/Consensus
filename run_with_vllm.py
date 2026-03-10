@@ -16,6 +16,7 @@ async def main():
     parser.add_argument('--num_agents', type=int, default=36, help='Number of agents')
     parser.add_argument('--model_name', type=str, default='Meta_Llama_3_8B', help='Model name for vLLM')
     parser.add_argument('--graph_type', type = str, default= "preferential-attachment")
+    parser.add_argument('--minority', type=bool, default=True, help='Whether to set up a minority scenario')
     args = parser.parse_args()
 
     cfg = ExperimentConfig(
@@ -25,7 +26,8 @@ async def main():
         api_base=args.api_base,
         api_key=args.api_key,
         num_agents=args.num_agents,
-        graph_type=args.graph_type
+        graph_type=args.graph_type,
+        minority=args.minority
     )
     client = AsyncOpenAI(base_url=args.api_base, api_key=args.api_key)
     sim = Simulation(cfg, client)
@@ -34,7 +36,7 @@ async def main():
     from datetime import datetime
     model_safe = args.model.replace('/', '_').replace(':', '_').replace(' ', '_')
     ts = datetime.now().strftime('%Y%m%dT%H%M%S')
-    out_name = f"model{args.model_name}_convo_{args.conversation_mode}_graph_{args.graph_type}_{ts}.jsonl"
+    out_name = f"model{args.model_name}_convo_{args.conversation_mode}_graph_{args.graph_type}_minority_{args.minority}_{ts}.jsonl"
     # Write JSON-lines to preserve multiline prompts and model outputs
     with open(out_name, 'w', encoding='utf-8') as fh:
         for entry in res['log']:
