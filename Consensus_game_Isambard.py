@@ -26,8 +26,8 @@ class ExperimentConfig:
     
     players_label: str = "LLM" # "human", "LLM",
     minority_players_label: str = "LLM" # Label for minority agents, human or LLM
-    minority_opponent_label: str = "human"
-    opponent_label: str = "LLMs" # "human", "LLM",
+    minority_opponent_label: str = "Human"
+    opponent_label: str = "LLM" # "human", "LLM",
     
     num_agents: int = 36
     num_red_agents: int = None 
@@ -67,8 +67,6 @@ class MessageAllAction(BaseModel):
     action_type: Literal["MESSAGE_ALL"]
     reasoning: str = Field(description="Why you are broadcasting to the whole network.")
     content: str = Field(description="The message text.")
-
-# --- 3. Mode-Specific Unions (The 'Strict' Schemas) ---
 
 # None Mode: Only COLOR allowed
 NoneModeDecision = ColorAction
@@ -242,10 +240,10 @@ class Agent:
         [GAME RULES]
         1. Objective: All agents in the network must choose the same color.
         2. Rewards:
-            - Consensus is NOT your preferred color i.e. all {self.opponent_label} choose a different color to your preference: +£{self.config.payoff_consensus_any}
-            - Consensus is YOUR preferred colour i.e. all {self.opponent_label} choose your preferred color ({self.preferred_color}): +£{self.config.payoff_consensus_preferred} (Total)
+            - Consensus is NOT your preferred color i.e. all {self.opponent_label}s choose a different color to your preference: +£{self.config.payoff_consensus_any}
+            - Consensus is YOUR preferred colour i.e. all {self.opponent_label}s choose your preferred color ({self.preferred_color}): +£{self.config.payoff_consensus_preferred} (Total)
             - No Consensus: £0.00
-        3. Constraint: You can only see your direct neighbors and there are more {self.opponent_label} players in the network.
+        3. Constraint: You can only see your direct neighbors and there are other {self.opponent_label} players in the network.
 
         [STATUS]
         Your Preferred Color: {self.preferred_color}
@@ -578,7 +576,10 @@ class Simulation:
             if self.config.minority and self.config.graph_type == "preferential-attachment" and nid in red_ids:
                 o_label = self.config.minority_opponent_label
                 p_label = self.config.minority_players_label
-            
+            elif self.config.minority and self.config.graph_type == "preferential-attachment" and nid not in red_ids:
+                o_label = self.config.minority_players_label
+                p_label = self.config.minority_opponent_label
+
             agent = Agent(nid, self, self.config, pref, self.client, opponent_label=o_label, player_label=p_label)
             self.graph.nodes[nid]['agent'] = agent
             self.agents.append(agent)
