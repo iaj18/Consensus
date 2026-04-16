@@ -1,6 +1,6 @@
 # Ignore CSV log files and other generated outputs
 *.csv
-
+!Master*.csv
 # Ignore generated JSONL log files (log_rounds*.jsonl) from current machine
 # but allow pulling logs generated on other machines
 log_rounds*.jsonl
@@ -19,8 +19,23 @@ code_tunnel*.out
 *Mistral_Large_Instruct_2407
 *phi_4_unsloth_bnb_4bit
 *Meta_Llama_3_8B
+*Meta_Llama_3_70B
+
+*tmp
+
 
 *download_model.py
+
+*Experiment_Results_*
+
+BA_*.py
+*CC_*.py
+*ER_*.py
+*WS_*.py
+
+model*.jsonl
+
+run_with_vllm.py
 
 # Ignore generated chart and graph images
 *.png
@@ -92,3 +107,11 @@ Power Analysis.py
 
 
 !iterations
+run_with_vllm.py
+BA_None_LLM_50.py
+tmp0knioisv/_remote_module_non_scriptable.py
+tmpivv33sa5/_remote_module_non_scriptable.py
+vllm_prompt.py
+Stats_tests_combine_data.py
+BA_None_LLM_50.py
+BA_None_LLM_50.py

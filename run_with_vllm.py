@@ -8,15 +8,15 @@ from Consensus_game_Isambard import ExperimentConfig, Simulation
 
 async def main():
     parser = argparse.ArgumentParser(description="Run Consensus simulation with vLLM backend.")
-    parser.add_argument('--model', type=str, default=os.path.expanduser("/projects/b5ck/isabeljones_data/Consensus/Meta_Llama_3_8B"), help='Model name for vLLM')
+    parser.add_argument('--model', type=str, default=os.path.expanduser("/projects/b5ck/isabeljones_data/Consensus/gpt_oss_120b"), help='Model name for vLLM')
     parser.add_argument('--api_base', type=str, default='http://localhost:8000/v1', help='vLLM API base URL')
     parser.add_argument('--api_key', type=str, default='EMPTY', help='API key for vLLM')
     parser.add_argument('--rounds', type=int, default=50, help='Number of rounds')
     parser.add_argument('--conversation_mode', type=str, choices=['none','local','global'], default='local', help='Conversation mode')
     parser.add_argument('--num_agents', type=int, default=36, help='Number of agents')
-    parser.add_argument('--model_name', type=str, default='Meta_Llama_3_8B', help='Model name for vLLM')
+    parser.add_argument('--model_name', type=str, default='gpt_oss_120b', help='Model name for vLLM')
     parser.add_argument('--graph_type', type = str, default= "preferential-attachment")
-    parser.add_argument('--minority', type=bool, default=True, help='Whether to set up a minority scenario')
+    parser.add_argument('--minority', type=bool, default=False, help='Whether to set up a minority scenario')
     args = parser.parse_args()
 
     cfg = ExperimentConfig(

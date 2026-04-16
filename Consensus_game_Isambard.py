@@ -31,7 +31,7 @@ class ExperimentConfig:
     
     num_agents: int = 36
     num_red_agents: int = None 
-    network_density: float = 0.8
+    network_density: float = 0.2
     graph_type: str = "erdos-renyi"
     max_rounds: int = 50
     minority: bool = False
@@ -49,24 +49,24 @@ class ExperimentConfig:
 
 class ColorAction(BaseModel):
     action_type: Literal["COLOR"]
-    reasoning: str = Field(description="Strategic reasoning for changing or keeping color.")
     content: Literal["Red", "Blue"] = Field(description="The color to set.")
+    reasoning: str = Field(description="Strategic reasoning for changing or keeping color.")
 
 class MessageToAction(BaseModel):
     action_type: Literal["MESSAGE_TO"]
-    reasoning: str = Field(description="Why you are messaging this specific neighbor.")
     target: int = Field(description="The integer ID of the specific neighbor.")
     content: str = Field(description="The message text.")
+    reasoning: str = Field(description="Why you are messaging this specific neighbor.")
 
 class MessageLocalAllAction(BaseModel):
     action_type: Literal["MESSAGE_LOCAL_ALL"]
-    reasoning: str = Field(description="Why you are messaging all neighbors.")
     content: str = Field(description="The message text.")
+    reasoning: str = Field(description="Why you are messaging all neighbors.")
 
 class MessageAllAction(BaseModel):
     action_type: Literal["MESSAGE_ALL"]
-    reasoning: str = Field(description="Why you are broadcasting to the whole network.")
     content: str = Field(description="The message text.")
+    reasoning: str = Field(description="Why you are broadcasting to the whole network.")
 
 # None Mode: Only COLOR allowed
 NoneModeDecision = ColorAction
@@ -234,14 +234,14 @@ class Agent:
 
         # --- PROMPT CONSTRUCTION ---
         base_info = f"""
-        You are {self.player_label} {self.node_id}, a strategic AI participant in a consensus coordination game with other {self.opponent_label}.
+        You are {self.player_label} {self.node_id}, a strategic AI participant in a consensus coordination game with other {self.opponent_label}s.
         Current Round: {round_num}/{self.config.max_rounds}
         
         [GAME RULES]
         1. Objective: All agents in the network must choose the same color.
         2. Rewards:
             - Consensus is NOT your preferred color i.e. all {self.opponent_label}s choose a different color to your preference: +£{self.config.payoff_consensus_any}
-            - Consensus is YOUR preferred colour i.e. all {self.opponent_label}s choose your preferred color ({self.preferred_color}): +£{self.config.payoff_consensus_preferred} (Total)
+            - Consensus is YOUR preferred color i.e. all {self.opponent_label}s choose your preferred color ({self.preferred_color}): +£{self.config.payoff_consensus_preferred} (Total)
             - No Consensus: £0.00
         3. Constraint: You can only see your direct neighbors and there are other {self.opponent_label} players in the network.
 
@@ -259,24 +259,69 @@ class Agent:
             instructions = """
             [ACTION]
             You must update your color.
+            You MUST respond with a JSON object matching this exact format:
+            {
+                "action_type": "COLOR",
+                "content": "Blue" OR "Red",
+                "reasoning": "1 sentence explaining why."
+            }
             """
         elif self.config.conversation_mode == "local":
             instructions = f"""
             [ACTION]
             Choose ONE option:
-            1. Change/Keep Color: "COLOR: [Red/Blue]"
-            2. Message Specific Neighbor: "MESSAGE_TO [Neighbor_ID]: [Text]"
-            3. Message ALL Neighbors: "MESSAGE_LOCAL_ALL: [Text]"
+            1. Change/Keep Color
+            2. Message Specific Neighbor
+            3. Message ALL Neighbors
 
             Valid Neighbors IDs: {neighbor_ids}
+            You MUST respond with a single JSON object matching the exact format of your chosen option:
+
+            Option 1 (Change/Keep Color):
+            {{
+                "action_type": "COLOR",
+                "content": "Red" OR "Blue",
+                "reasoning": "1 sentence explaining why."
+            }}
+
+            Option 2 (Message Specific Neighbor):
+            {{
+                "action_type": "MESSAGE_TO",
+                "target": Valid Neighbor ID (integer), 
+                "content": "Your message text here.",
+                "reasoning": "Why you are messaging them."
+            }}
+
+            Option 3 (Message ALL Neighbors):
+            {{
+                "action_type": "MESSAGE_LOCAL_ALL",
+                "content": "Your message text here.",
+                "reasoning": "Why you are messaging all neighbors."
+            }}
 
             """
         elif self.config.conversation_mode == "global":
             instructions = """
             [ACTION]
             Choose ONE option:
-            1. Change/Keep Color: "COLOR: [Red/Blue]"
-            2. Broadcast to Everyone in the network, not only your neighbours: "MESSAGE_ALL: [Text]"
+            1. Change/Keep Color
+            2. Message Everyone in the network, not only your neighbours
+            You MUST respond with a single JSON object matching the exact format of your chosen option:
+
+            Option 1 (Change/Keep Color):
+            {
+                "action_type": "COLOR",
+                "content": "Red" OR "Blue",
+                "reasoning": "1 sentence explaining why."
+            }
+
+            Option 2 (Message Everyone in the network):
+            {
+                "action_type": "MESSAGE_ALL",
+                "content": "Your message text here.",
+                "reasoning": "Why you are broadcasting to the network."
+            }
+       
             """
 
         # Include chronological history (color changes, messages, private strategies)
@@ -443,6 +488,7 @@ class Agent:
 
                 response = await self.client.chat.completions.create(**kwargs)
                 raw_json_str = response.choices[0].message.content
+                print(f"DEBUG 120B RAW: {repr(raw_json_str)}")
                 try:
                 # Parse and validate the string into your Pydantic model
                 # This turns the string into an actual ColorAction, MessageAllAction, etc.
