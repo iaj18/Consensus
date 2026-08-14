@@ -298,6 +298,7 @@ File,Consensus_Reached,Consensus_Round,Max_Size,Peak_Round,Final_size,Plateau_Ro
 20260317T071504_42,False,,31,2,27,50,27,9,Red,MetaLLama8b,BA_Global_LLM_50
 20260311T044922_13,False,,35,45,32,50,32,4,Red,MetaLLama8b,BA_Global_LLM_50
 20260317T101253_71,False,,34,46,31,49,31,5,Red,MetaLLama8b,BA_Global_LLM_50
+20260317T073809_423,False,,35,32,30,50,31,5,Red,MetaLLama8b,BA_Global_LLM_50
 20260317T043958_36,False,,33,30,31,50,31,5,Red,MetaLLama8b,BA_Global_Human_50
 20260317T080033_513,False,,35,50,35,50,35,1,Red,MetaLLama8b,BA_Global_Human_50
 20260317T044204_37,False,,33,7,27,50,27,9,Red,MetaLLama8b,BA_Global_Human_50

@@ -8,7 +8,7 @@ import os
 from openai import AsyncOpenAI
 from Consensus_game_Isambard import ExperimentConfig, Simulation
 
-model_name = "Mistral_Large_Instruct_2407"  
+model_name = "Meta_Llama_3_8B"  
 
 async def main():
     parser = argparse.ArgumentParser(description="Run Consensus simulation with vLLM backend.")
@@ -17,7 +17,7 @@ async def main():
     parser.add_argument('--api_key', type=str, default='EMPTY', help='API key for vLLM')
     parser.add_argument('--rounds', type=int, default=50, help='Number of rounds')
     parser.add_argument('--conversation_mode', type=str, choices=['none','local','global'], default='none', help='Conversation mode')
-    parser.add_argument('--num_agents', type=int, default=36, help='Number of agents')
+    parser.add_argument('--num_agents', type=int, default=20, help='Number of agents')
     parser.add_argument('--model_name', type=str, default=model_name, help='Model name for vLLM')
     parser.add_argument('--graph_type', type = str, default= "preferential-attachment"),
     parser.add_argument('--opponent_label', type=str, default='LLM', help='Label for opponents in the game (e.g. "LLMs", "agents", "humans")')
@@ -34,7 +34,7 @@ async def main():
         opponent_label=args.opponent_label,
     )
     client = AsyncOpenAI(base_url=args.api_base, api_key=args.api_key)
-    output_dir = f"Experiment_Results_{model_name}"
+    output_dir = f"Experiment_Results_{model_name}_20"
     os.makedirs(output_dir, exist_ok=True)
 
     results = []
