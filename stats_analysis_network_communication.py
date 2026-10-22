@@ -6,6 +6,8 @@ import itertools
 # The metrics and experiments you want to target
 TARGET_METRICS = ["Max_Size", "Peak_Round"]
 
+TARGET_METRICS = ["Total_Stubborn_Moves"]
+
 TARGET_EXPERIMENTS = [
     "BA_Local_LLM_50", "BA_None_LLM_50", 
     "ER_Local_LLM_50", "ER_None_LLM_50", 
@@ -169,7 +171,7 @@ def run_post_hoc(group_names, groups, metric_name, target_model):
         print("No targeted pairwise differences survived the Bonferroni correction.")
 
 
-def main(csv_path="Master_Cross_Model_Results.csv"):
+def main(csv_path="Master_Cross_Model_Behavior_Results.csv"):
     print(f"Loading data from {csv_path}...")
     try:
         df = pd.read_csv(csv_path)

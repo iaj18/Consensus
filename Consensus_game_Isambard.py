@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, TypeAdapter
 from enum import Enum
 from typing import Optional, Literal, Union, Annotated, List
 from openai import AsyncOpenAI
-from vllm import LLM, SamplingParams
+#from vllm import LLM, SamplingParams
 
 
 
@@ -448,6 +448,7 @@ class Agent:
                                              neighbor_states=decision['neighbor_states'], neighbor_ids=decision['neighbor_ids'], incoming_msgs=decision['incoming_msgs'], private_strategy=decision['private_strategy_list'], agent_color=self.color, agent_preference=self.preferred_color)
 
     async def _call_vllm(self, prompt, neighbor_ids,use_json_schema=False):
+        from vllm import LLM, SamplingParams
         retries = 3
         for _ in range(retries):
             if self.simulation.stop_event.is_set(): 

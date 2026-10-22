@@ -12,10 +12,10 @@ async def main():
     parser.add_argument('--api_base', type=str, default='http://localhost:8000/v1', help='vLLM API base URL')
     parser.add_argument('--api_key', type=str, default='EMPTY', help='API key for vLLM')
     parser.add_argument('--rounds', type=int, default=50, help='Number of rounds')
-    parser.add_argument('--conversation_mode', type=str, choices=['none','local','global'], default='local', help='Conversation mode')
+    parser.add_argument('--conversation_mode', type=str, choices=['none','local','global'], default='none', help='Conversation mode')
     parser.add_argument('--num_agents', type=int, default=36, help='Number of agents')
     parser.add_argument('--model_name', type=str, default='gpt_oss_120b', help='Model name for vLLM')
-    parser.add_argument('--graph_type', type = str, default= "preferential-attachment")
+    parser.add_argument('--graph_type', type = str, default= "watts_strogatz", help='Graph type for the simulation')
     parser.add_argument('--minority', type=bool, default=False, help='Whether to set up a minority scenario')
     args = parser.parse_args()
 
