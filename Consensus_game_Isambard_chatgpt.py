@@ -38,8 +38,7 @@ class ExperimentConfig:
     
     model_name: str = "gpt-5.6-sol" 
     api_base: Optional[str] = None 
-    api_key: str = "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"
-
+    api_key: str = [Your-API-Key]
     def __post_init__(self):
         # This is to ensure the num_red_agents will be half of the num_agents specified by the user (and not the just devided by the 36 specified here)
         if self.num_red_agents is None:
